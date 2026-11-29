@@ -597,7 +597,8 @@ fn by_files() -> &'static Mutex<HashMap<PathBuf, Arc<Dictionary>>> {
 /// The dictionary for `lang` (a BCP-47 tag such as `en-US`), loaded once per process.
 pub fn dictionary(lang: &str) -> Option<Arc<Dictionary>> {
     let cache = cache();
-    let key = lang.to_string();
+    // Case does not matter in a language tag (`en-GB` = `en-gb`).
+    let key = lang.to_ascii_lowercase();
     if let Ok(c) = cache.lock()
         && let Some(d) = c.get(&key)
     {
@@ -688,7 +689,31 @@ fn with_user<T>(f: impl FnOnce(&HashSet<String>) -> T) -> Option<T> {
     u.words.as_ref().map(f)
 }
 
-/// Add `word` to the user dictionary file (and to checks from now on).
+/// Called with each word Add to Dictionary adds, instead of writing the user dictionary file
+/// (a host that keeps the words elsewhere, such as the browser build's account list).
+static ADD_HOOK: OnceLock<fn(&str)> = OnceLock::new();
+
+/// Keep added words with `hook` from now on, not in a file. Set once; later calls are ignored.
+pub fn set_add_hook(hook: fn(&str)) {
+    let _ = ADD_HOOK.set(hook);
+}
+
+/// Replace the user's words (as the host loaded them) and drop cached results.
+pub fn set_user_words(words: impl IntoIterator<Item = String>) {
+    if let Ok(mut u) = user_state().lock() {
+        u.words = Some(words.into_iter().map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect());
+        u.generation += 1;
+    }
+}
+
+/// The user's words now (sorted).
+pub fn user_words() -> Vec<String> {
+    let mut v: Vec<String> = with_user(|u| u.iter().cloned().collect()).unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// Add `word` to the user dictionary file (and to checks from now on), or to the hook's keeping.
 pub fn add_user_word(word: &str) -> std::io::Result<()> {
     use std::io::Write;
     let word = word.trim();
@@ -696,6 +721,14 @@ pub fn add_user_word(word: &str) -> std::io::Result<()> {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a word"));
     }
     if with_user(|u| u.contains(word)).unwrap_or(false) {
+        return Ok(());
+    }
+    if let Some(hook) = ADD_HOOK.get() {
+        if let Ok(mut u) = user_state().lock() {
+            u.words.get_or_insert_with(Default::default).insert(word.to_string());
+            u.generation += 1;
+        }
+        hook(word);
         return Ok(());
     }
     let path = user_dictionary_path().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no folder for the user dictionary"))?;
@@ -854,14 +887,32 @@ pub fn misspelt(p: &deckcraft_model::Paragraph, default: &str, ignore: &[String]
 
 /// Use `d` for `lang` from now on in this process (a dictionary the app loaded itself).
 pub fn install(lang: &str, d: Dictionary) {
+    install_for(&[lang], d);
+}
+
+/// [`install`] one parsed dictionary under several language tags (one copy, shared).
+pub fn install_for(langs: &[&str], d: Dictionary) {
+    let d = Arc::new(d);
     if let Ok(mut c) = cache().lock() {
-        c.insert(lang.to_string(), Some(Arc::new(d)));
+        for lang in langs {
+            c.insert(lang.to_ascii_lowercase(), Some(d.clone()));
+        }
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn host_words_and_lowercase_language() {
+        install("EN-gb", Dictionary::parse(AFF.as_bytes(), DIC.as_bytes()));
+        assert!(dictionary("en-GB").is_some());
+        let g = user_generation();
+        set_user_words(["wrld".to_string()]);
+        assert!(user_generation() > g);
+        assert_eq!(user_words(), vec!["wrld".to_string()]);
+    }
 
     // A contributor-original miniature dictionary in Hunspell format.
     pub(crate) const AFF: &str = "SET UTF-8\nTRY esianrtolcdugmphbyfvkwzxjq\nFORBIDDENWORD !\nNEEDAFFIX ?\nKEEPCASE K\n\
