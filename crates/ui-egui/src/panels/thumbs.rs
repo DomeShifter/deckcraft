@@ -254,7 +254,7 @@ fn list(app: &mut SlideApp, ui: &mut Ui) {
             }
         }
         if selected {
-            p.rect_stroke(img.expand(2.0), CornerRadius::same(4), Stroke::new(3.0, t.accent), egui::StrokeKind::Outside);
+            p.rect_stroke(img.expand(2.0), CornerRadius::same(4), Stroke::new(2.0, crate::theme::selection_outline(ui.ctx(), &t)), egui::StrokeKind::Outside);
         } else {
             p.rect_stroke(
                 img,
@@ -433,7 +433,7 @@ fn master_list(app: &mut SlideApp, ui: &mut Ui) {
                 ui.painter().rect_stroke(
                     img.expand(if selected { 2.0 } else { 0.0 }),
                     CornerRadius::same(2),
-                    Stroke::new(if selected { 3.0 } else { 1.0 }, if selected { t.accent } else { t.border }),
+                    Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { crate::theme::selection_outline(ui.ctx(), &t) } else { t.border }),
                     egui::StrokeKind::Outside,
                 );
                 let name = match li {
