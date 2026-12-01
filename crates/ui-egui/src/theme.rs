@@ -128,6 +128,22 @@ impl Tokens {
     }
 }
 
+/// The host's colour for the selected slide's outline in the thumbnail strip (Starbase Slides:
+/// the house accent). `None` = DeckCraft's own accent again.
+pub fn set_selection_outline(ctx: &egui::Context, colour: Option<Color32>) {
+    ctx.data_mut(|d| match colour {
+        Some(c) => d.insert_temp(egui::Id::new("deckcraft_selection_outline"), c),
+        None => {
+            d.remove::<Color32>(egui::Id::new("deckcraft_selection_outline"));
+        }
+    });
+}
+
+/// The colour of the selected slide's outline: the host's ([`set_selection_outline`]), else `t.accent`.
+pub fn selection_outline(ctx: &egui::Context, t: &Tokens) -> Color32 {
+    ctx.data(|d| d.get_temp::<Color32>(egui::Id::new("deckcraft_selection_outline"))).unwrap_or(t.accent)
+}
+
 /// Apply tokens to egui's style.
 pub fn apply(ctx: &egui::Context, t: &Tokens) {
     let mut v = if t.dark { Visuals::dark() } else { Visuals::light() };
@@ -268,6 +284,19 @@ pub fn to_color32(c: deckcraft_color::Rgba) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Card 129: the selected slide's outline is the host's colour when it set one, else the accent.
+    #[test]
+    fn the_selection_outline_follows_the_host() {
+        let ctx = egui::Context::default();
+        let t = Tokens::light();
+        assert_eq!(selection_outline(&ctx, &t), t.accent);
+        let blue = Color32::from_rgb(0x1A, 0x73, 0xE8);
+        set_selection_outline(&ctx, Some(blue));
+        assert_eq!(selection_outline(&ctx, &t), blue);
+        set_selection_outline(&ctx, None);
+        assert_eq!(selection_outline(&ctx, &t), t.accent);
+    }
 
     /// Each character of `text` laid out in the interface fonts at interface sizes, and whether it
     /// has ink (a glyph image).
