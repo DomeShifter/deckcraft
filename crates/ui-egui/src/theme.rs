@@ -131,10 +131,12 @@ impl Tokens {
 /// The host's colour for the selected slide's outline in the thumbnail strip (Starbase Slides:
 /// the house accent). `None` = DeckCraft's own accent again.
 pub fn set_selection_outline(ctx: &egui::Context, colour: Option<Color32>) {
-    ctx.data_mut(|d| match colour {
-        Some(c) => d.insert_temp(egui::Id::new("deckcraft_selection_outline"), c),
-        None => {
-            d.remove::<Color32>(egui::Id::new("deckcraft_selection_outline"));
+    let id = egui::Id::new("deckcraft_selection_outline");
+    ctx.data_mut(|d| {
+        if let Some(c) = colour {
+            d.insert_temp(id, c);
+        } else {
+            d.remove::<Color32>(id);
         }
     });
 }
