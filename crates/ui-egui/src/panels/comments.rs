@@ -123,12 +123,13 @@ fn comment_card(app: &mut SlideApp, ui: &mut Ui, slide: usize, index: usize, c: 
             if head.response.clicked() {
                 focus_comment(app, slide, index);
             }
-            let body = ui.add(egui::Label::new(&c.text).sense(Sense::click()));
+            // Comments can be copied, whatever the host does with other words.
+            let body = ui.add(egui::Label::new(&c.text).selectable(true).sense(Sense::click()));
             if body.clicked() {
                 focus_comment(app, slide, index);
             }
             for r in &c.replies {
-                ui.label(egui::RichText::new(format!("↳ {}: {}", r.author, r.text)).color(t.text_dim));
+                ui.add(egui::Label::new(egui::RichText::new(format!("↳ {}: {}", r.author, r.text)).color(t.text_dim)).selectable(true));
             }
             // The buttons are laid out first, from the right, so the reply field takes exactly the
             // width they leave. A fixed allowance overflowed the card and widened the pane every

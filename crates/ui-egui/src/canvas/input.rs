@@ -147,7 +147,7 @@ pub(super) fn pointer(app: &mut SlideApp, ui: &Ui, resp: &egui::Response, xf: Xf
             (_, Some(Hit::Rotate { .. })) => egui::CursorIcon::Alias,
             (_, Some(Hit::TableColumn { .. })) => egui::CursorIcon::ResizeColumn,
             (_, Some(Hit::TableRow { .. })) => egui::CursorIcon::ResizeRow,
-            (_, Some(Hit::Adjust { .. } | Hit::Warp { .. } | Hit::LineEnd { .. })) => egui::CursorIcon::PointingHand,
+            (_, Some(Hit::Adjust { .. } | Hit::Warp { .. } | Hit::LineEnd { .. })) => egui::CursorIcon::Default,
             (_, Some(Hit::Shape { text: true, .. })) => {
                 if app.session.active().is_some_and(|d| d.selection.text.is_some()) {
                     egui::CursorIcon::Text
