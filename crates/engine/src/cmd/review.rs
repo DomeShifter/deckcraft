@@ -815,6 +815,7 @@ mod tests {
     }
 
     use super::*;
+    use deckcraft_model::ShapeId;
     use serde_json::json;
 
     use crate::Session;
@@ -933,6 +934,77 @@ mod tests {
         assert!(s.active().unwrap().doc.show.range.is_none());
         s.execute("show.setup", &json!({"custom": ""})).unwrap();
         assert!(s.active().unwrap().doc.show.custom_show.is_none());
+    }
+
+    fn comments(s: &Session, slide: usize) -> Vec<(String, Option<ShapeId>)> {
+        s.active().unwrap().doc.slides[slide].comments.iter().map(|c| (c.text.clone(), c.shape)).collect()
+    }
+
+    /// Two slides, a rectangle on each; the second slide is shown with its rectangle selected.
+    /// Returns the slides' ids and the rectangles'.
+    fn two_slides() -> (Session, [u32; 2], [u32; 2]) {
+        let mut s = Session::with_new();
+        let mut rect = |s: &mut Session| {
+            let r = s.execute("shape.insert", &json!({"preset": "rect", "rect": [10.0, 10.0, 40.0, 40.0]})).unwrap();
+            u32::try_from(r["id"].as_u64().unwrap()).unwrap()
+        };
+        let a = rect(&mut s);
+        s.execute("slide.new", &json!({})).unwrap();
+        let b = rect(&mut s);
+        let doc = &s.active().unwrap().doc;
+        let slides = [doc.slides[0].id.0, doc.slides[1].id.0];
+        assert_eq!(s.active().unwrap().selection.shapes, [ShapeId(b)], "control: selected");
+        (s, slides, [a, b])
+    }
+
+    #[test]
+    fn a_comment_goes_on_the_named_slide_wherever_it_stands() {
+        let (mut s, [first, _], [a, _]) = two_slides();
+        s.execute("comment.add", &json!({"text": "one", "slide": first, "id": a})).unwrap();
+        assert_eq!(comments(&s, 0), [("one".to_string(), Some(ShapeId(a)))]);
+        s.execute("slide.move", &json!({"ids": [first], "to": 1})).unwrap();
+        s.execute("slide.go", &json!({"index": 0})).unwrap();
+        s.execute("comment.add", &json!({"text": "two", "slide": first, "id": a})).unwrap();
+        assert!(comments(&s, 0).is_empty(), "nothing on the slide that is shown");
+        assert_eq!(comments(&s, 1).len(), 2);
+    }
+
+    #[test]
+    fn a_comment_on_a_named_slide_leaves_the_selected_shape_alone() {
+        let (mut s, [first, second], _) = two_slides();
+        for slide in [first, second] {
+            s.execute("comment.add", &json!({"text": "on the slide", "slide": slide})).unwrap();
+        }
+        assert_eq!(comments(&s, 0), [("on the slide".to_string(), None)]);
+        assert_eq!(comments(&s, 1), [("on the slide".to_string(), None)]);
+    }
+
+    #[test]
+    fn a_comment_for_a_slide_or_an_object_that_is_gone_is_refused() {
+        let (mut s, [first, second], [a, b]) = two_slides();
+        let refused = |s: &mut Session, p: serde_json::Value, why: &str| {
+            let before = s.active().unwrap().history.undo.len();
+            let e = s.execute("comment.add", &p).unwrap_err().to_string();
+            assert!(e.contains(why), "{p}: {e}");
+            assert!(comments(s, 0).is_empty(), "{p}");
+            assert_eq!(s.active().unwrap().history.undo.len(), before, "{p}: nothing to undo");
+        };
+        refused(&mut s, json!({"text": "x", "slide": first, "id": b}), "that object is no longer on the slide");
+        refused(&mut s, json!({"text": "x", "slide": first, "id": -1}), "not a valid shape id");
+        refused(&mut s, json!({"text": "x", "slide": "2"}), "not a valid slide id");
+        s.execute("edit.delete", &json!({"ids": [b]})).unwrap();
+        refused(&mut s, json!({"text": "x", "slide": second, "id": b}), "that object is no longer on the slide");
+        s.execute("slide.delete", &json!({"ids": [second]})).unwrap();
+        refused(&mut s, json!({"text": "x", "slide": second}), "that slide is no longer in the presentation");
+        s.execute("comment.add", &json!({"text": "ok", "slide": first, "id": a})).unwrap();
+        assert_eq!(comments(&s, 0).len(), 1);
+    }
+
+    #[test]
+    fn a_comment_without_a_slide_goes_where_you_are() {
+        let (mut s, _, [_, b]) = two_slides();
+        s.execute("comment.add", &json!({"text": "here"})).unwrap();
+        assert_eq!(comments(&s, 1), [("here".to_string(), Some(ShapeId(b)))]);
     }
 
     #[test]
