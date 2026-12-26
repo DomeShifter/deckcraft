@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use deckcraft_model::Comment;
+use deckcraft_model::{Comment, SlideId, find_shape};
 use serde_json::{Value, json};
 
 use super::{
@@ -12,7 +12,15 @@ use crate::{Result, Session, Target, UiRequest};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!("comment.add", "New Comment", ["Review", "Comments"], Some("Cmd+Alt+M"), "{text, x?, y?, id?: shape}", has_slide, add),
+        cmd!(
+            "comment.add",
+            "New Comment",
+            ["Review", "Comments"],
+            Some("Cmd+Alt+M"),
+            "{text, x?, y?, id?: shape, slide?: slide id} (with `slide`: on that slide wherever it stands, and on a shape only when `id` names one; without: the current slide and its selected shape)",
+            has_slide,
+            add
+        ),
         cmd!("comment.reply", "Reply", ["Comments"], None, "{index, text}", has_slide, reply),
         cmd!("comment.delete", "Delete Comment", ["Review", "Comments"], None, "{index? | all?: bool}", has_slide, delete),
         cmd!("comment.resolve", "Resolve Thread", ["Comments"], None, "{index, resolved?: bool}", has_slide, resolve),
@@ -131,14 +139,38 @@ fn now() -> String {
 fn add(s: &mut Session, p: &Value) -> Result<Value> {
     let text = str_param(p, "text").ok_or_else(|| bad("comment.add", "missing `text`"))?.to_string();
     let author = s.prefs.author.clone();
-    let shape = id_param(p, "id", "comment.add")?.or_else(|| s.active().and_then(|d| d.selection.shapes.first().copied()));
+    let slide = slide_id_param(p, "slide", "comment.add")?;
+    let named = id_param(p, "id", "comment.add")?;
+    // A named slide is a place fixed earlier: what is selected now has nothing to do with it.
+    let shape = if slide.is_some() { named } else { named.or_else(|| s.active().and_then(|d| d.selection.shapes.first().copied())) };
     let (x, y) = (f64_or(p, "x", 10.0), f64_or(p, "y", 10.0));
     s.edit(|doc, sel| {
-        let sl = Arc::make_mut(doc.slides.get_mut(sel.slide).ok_or_else(|| bad("comment.add", "no slide"))?);
+        let at = match slide {
+            Some(id) => doc.slide_index(id).ok_or_else(|| bad("comment.add", "that slide is no longer in the presentation"))?,
+            None => sel.slide,
+        };
+        let sl = doc.slides.get_mut(at).ok_or_else(|| bad("comment.add", "no slide"))?;
+        if slide.is_some() && shape.is_some_and(|id| find_shape(&sl.shapes, id).is_none()) {
+            return Err(bad("comment.add", "that object is no longer on the slide"));
+        }
+        let sl = Arc::make_mut(sl);
         let initials: String = author.split_whitespace().filter_map(|w| w.chars().next()).collect();
         sl.comments.push(Comment { author: author.clone(), initials, text, date: now(), x, y, resolved: false, replies: vec![], shape });
         Ok(json!({"index": sl.comments.len() - 1}))
     })
+}
+
+/// A slide id param: `Ok(None)` when absent, `Err` when present but not a valid id, so a bad id
+/// never falls back to the current slide.
+fn slide_id_param(p: &Value, key: &str, cmd: &str) -> Result<Option<SlideId>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .map(|v| Some(SlideId(v)))
+            .ok_or_else(|| bad(cmd, format!("`{key}` is not a valid slide id: {v}"))),
+    }
 }
 
 fn reply(s: &mut Session, p: &Value) -> Result<Value> {
