@@ -109,6 +109,7 @@ impl SlideApp {
             pending_files: Vec::new(),
             host_start: None,
             host_chrome: crate::HostChrome::default(),
+            host_word_rows: None,
             ime_tracker: egui::ime_context::ImeContextTracker::new(),
             ime_pending: None,
             ime_frame_viewport: None,
@@ -128,6 +129,11 @@ impl SlideApp {
     pub fn with_chrome(mut self, chrome: crate::HostChrome) -> Self {
         self.host_chrome = chrome;
         self
+    }
+
+    /// The host's rows about the word a right-click menu is opened on (see [`crate::WordRows`]).
+    pub fn set_word_rows(&mut self, rows: Option<crate::WordRows>) {
+        self.host_word_rows = rows;
     }
 
     pub fn with_control(mut self, rx: Receiver<ControlRequest>) -> Self {

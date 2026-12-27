@@ -15,7 +15,7 @@ use serde_json::json;
 use crate::SlideApp;
 use crate::theme::{self, Tokens};
 
-mod context_menu;
+pub(crate) mod context_menu;
 mod guides;
 mod ime;
 mod input;
@@ -346,7 +346,10 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         if resp.secondary_clicked()
             && let Some(p) = resp.interact_pointer_pos()
         {
-            let word = app.session.active().and_then(|st| app.squiggles.word_at(st, xf.to_slide(p), 4.0 / xf.scale.max(0.01) as f64));
+            let (at, tol) = (xf.to_slide(p), 4.0 / xf.scale.max(0.01) as f64);
+            let word = app.session.active().and_then(|st| {
+                app.squiggles.word_at(st, at, tol).or_else(|| app.host_word_rows.and_then(|_| crate::squiggles::plain_word_at(st, at, tol)))
+            });
             app.squiggles.menu_word = word;
         }
         context_menu(app, &resp);

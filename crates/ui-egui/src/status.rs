@@ -235,16 +235,29 @@ pub fn notes_pane(app: &mut SlideApp, ui: &mut Ui) {
                     crate::squiggles::paint(ui.painter(), egui::pos2(ra.left(), y) + o, egui::pos2(rb.left(), y) + o, 1.0);
                 }
             }
-            // Right-click on a flagged word: its corrections, Ignore All, Add to Dictionary.
+            // Right-click on a flagged word: its corrections, Ignore All, Add to Dictionary; on any word the
+            // host's rows.
             if r.secondary_clicked()
                 && let Some(pos) = r.interact_pointer_pos()
             {
                 let at = out.galley.cursor_from_pos(pos - out.galley_pos).index.0;
                 let hit = app.squiggles.notes(&buf, &lang, None, None).into_iter().find(|(a, b)| at >= *a && at <= *b);
-                app.squiggles.notes_menu = hit.and_then(|(a, _)| {
+                let line_of = |a: usize| {
                     let before: String = buf.chars().take(a).collect();
                     let line_start = before.rfind('\n').map_or(0, |i| before[..i].chars().count() + 1);
-                    let line = buf.chars().skip(line_start).take_while(|c| *c != '\n').collect::<String>();
+                    (line_start, buf.chars().skip(line_start).take_while(|c| *c != '\n').collect::<String>())
+                };
+                let plain = || {
+                    app.host_word_rows?;
+                    let (line_start, line) = line_of(at);
+                    let tag = crate::squiggles::Tag::Notes { start: line_start };
+                    let (word, end) = crate::squiggles::plain_word(&deckcraft_model::Paragraph::new(&line), &lang, tag, at - line_start)?;
+                    let [a, b] = [word.start, end].map(|c| out.galley.pos_from_cursor(egui::text::CCursor::new(line_start + c)));
+                    // On the word itself, not in the empty room beside or below its line.
+                    a.union(b).expand(2.0).contains(pos - out.galley_pos.to_vec2()).then_some(word)
+                };
+                app.squiggles.notes_menu = hit.map_or_else(plain, |(a, _)| {
+                    let (line_start, line) = line_of(a);
                     crate::squiggles::menu_word(
                         &deckcraft_model::Paragraph::new(&line),
                         &lang,
@@ -260,6 +273,10 @@ pub fn notes_pane(app: &mut SlideApp, ui: &mut Ui) {
                     let crate::squiggles::Tag::Notes { start: ls } = w.tag else { return };
                     let chars: Vec<char> = buf.chars().collect();
                     let end = ls + w.start + w.word.chars().count();
+                    if !w.marked {
+                        crate::canvas::context_menu::word_rows(app, ui, &w);
+                        return;
+                    }
                     let splice = |from: usize, to: &str| -> String {
                         chars[..from.min(chars.len())]
                             .iter()
@@ -281,11 +298,11 @@ pub fn notes_pane(app: &mut SlideApp, ui: &mut Ui) {
                             ui.close();
                         }
                     }
-                    if ui.button("Ignore All").clicked() {
+                    if crate::canvas::context_menu::ignore_row(app, ui) {
                         app.squiggles.ignore(&w.word);
                         ui.close();
                     }
-                    if w.delete_from.is_none() && ui.button("Add to Dictionary").clicked() {
+                    if !crate::canvas::context_menu::word_rows(app, ui, &w) && w.delete_from.is_none() && ui.button("Add to Dictionary").clicked() {
                         if let Err(e) = app.session.execute("review.addToDictionary", &json!({"word": w.word})) {
                             app.set_status(e.to_string());
                         }
