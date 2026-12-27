@@ -6,6 +6,7 @@ use super::{
     DocState, HistoryEntry, Pos, Result, Session, ShapeId, ShapeKind, TextBody, Value, bad, body_of, bool_or, ed, edit_shapes, edit_text, id_param,
     json, ok, push_undo, str_param, xfrm_of,
 };
+use deckcraft_model::text::Paragraph;
 
 /// A table cell's text laid out the way it is drawn, mapped into slide coordinates.
 pub(super) fn cell_on_slide(st: &DocState, id: ShapeId, row: usize, col: usize) -> Option<CellText> {
@@ -323,8 +324,49 @@ pub(crate) fn apply_leading_tabs(para: &mut deckcraft_model::text::Paragraph) ->
     true
 }
 
+fn leading_tabs(line: &str) -> usize {
+    line.chars().take_while(|c| *c == '\t').count()
+}
+
+/// `old` with something typed in it, so that the outline shows `lines`: what was not typed keeps its
+/// look. `None` when they share nothing.
+fn retyped(old: &[Paragraph], lines: &[&str]) -> Option<Vec<Paragraph>> {
+    if old.is_empty() {
+        return None;
+    }
+    // The tabs in front that are not the paragraph's own words, and the level they newly ask for.
+    let tabs: Vec<(usize, Option<usize>)> = lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| match (leading_tabs(line), old.get(i)) {
+            (n, Some(p)) if n == leading_tabs(&p.outline_line()) => (p.level.into(), None),
+            (n, _) => (n, (n > 0).then_some(n)),
+        })
+        .collect();
+    let words: Vec<&str> = lines.iter().zip(&tabs).map(|(line, (n, _))| line.get(*n..).unwrap_or_default()).collect();
+    let mut body = TextBody { paragraphs: old.to_vec(), ..Default::default() };
+    if !ed::retype(&mut body, &words.join("\n")) {
+        return None;
+    }
+    for (para, (_, level)) in body.paragraphs.iter_mut().zip(&tabs) {
+        if let Some(n) = level {
+            para.level = (*n).min(8) as u8;
+        }
+    }
+    Some(body.paragraphs)
+}
+
+/// How many of `lines` at the start and at the end read as `old` does in the outline.
+fn same_lines(old: &[Paragraph], lines: &[&str]) -> (usize, usize) {
+    let same = |(p, line): &(&Paragraph, &&str)| p.outline_line() == **line;
+    let head = old.iter().zip(lines).take_while(same).count();
+    let room = old.len().min(lines.len()) - head;
+    (head, old.iter().rev().zip(lines.iter().rev()).take(room).take_while(same).count())
+}
+
 pub(super) fn set(s: &mut Session, p: &Value) -> Result<Value> {
-    let text = str_param(p, "text").ok_or_else(|| bad("text.set", "missing `text`"))?.to_string();
+    let text = str_param(p, "text").ok_or_else(|| bad("text.set", "missing `text`"))?.replace("\r\n", "\n").replace('\r', "\n");
+    let typed = bool_or(p, "typed", false);
     let id = match id_param(p, "id", "text.set")? {
         Some(i) => i,
         None => s.doc()?.selection.shapes.first().copied().ok_or_else(|| bad("text.set", "missing `id` (or select a shape)"))?,
@@ -338,17 +380,42 @@ pub(super) fn set(s: &mut Session, p: &Value) -> Result<Value> {
             _ => Some(sh.text.get_or_insert_with(TextBody::default)),
         };
         let Some(body) = target else { return Err(bad("text.set", "no text here (tables need `cell`)")) };
+        let mut lines: Vec<&str> = text.split('\n').collect();
+        let (head, tail) = if typed { same_lines(&body.paragraphs, &lines) } else { (0, 0) };
+        lines.truncate(lines.len() - tail);
+        lines.drain(..head);
+        let mut old: Vec<Paragraph> = body.paragraphs.drain(head..body.paragraphs.len() - tail).collect();
+        if lines.is_empty() {
+            return Ok(());
+        }
+        if typed && let Some(mut new) = retyped(&old, &lines) {
+            for para in &mut new {
+                promote_rtl_if_needed(para, &inherited);
+            }
+            body.paragraphs.splice(head..head, new);
+            return Ok(());
+        }
+        // A line that is new between the others is like the one it was typed after.
+        if old.is_empty()
+            && let Some(mut like) = body.paragraphs.get(head.saturating_sub(1)).cloned()
+        {
+            like.end_props = like.runs.last().map_or(like.end_props, |r| r.props.clone());
+            like.end_props.link = None;
+            like.runs.clear();
+            old.push(like);
+        }
         // An emptied paragraph remembers how its words looked, so what is typed next looks the same.
-        let keep = body.paragraphs.first().map(|p| p.runs.first().map_or(&p.end_props, |r| &r.props)).cloned().unwrap_or_default();
-        let levels: Vec<(u8, deckcraft_model::text::ParaProps)> = body.paragraphs.iter().map(|p| (p.level, p.props.clone())).collect();
-        let mut nb = TextBody::from_text(&text);
+        let keep = old.first().map(|p| p.runs.first().map_or(&p.end_props, |r| &r.props)).cloned().unwrap_or_default();
+        let mut nb = TextBody::from_text(&lines.join("\n"));
         for (i, para) in nb.paragraphs.iter_mut().enumerate() {
             // Leading tabs set the outline level.
-            if !apply_leading_tabs(para)
-                && let Some((lv, pp)) = levels.get(i)
-            {
-                para.level = *lv;
-                para.props = pp.clone();
+            let tabs = apply_leading_tabs(para);
+            if let Some(was) = old.get(i).or(old.last().filter(|_| typed)).filter(|_| typed || !tabs) {
+                if !tabs {
+                    para.level = was.level;
+                }
+                para.props = was.props.clone();
+                para.def_props = was.def_props.clone();
             }
             promote_rtl_if_needed(para, &inherited);
             for r in &mut para.runs {
@@ -358,7 +425,7 @@ pub(super) fn set(s: &mut Session, p: &Value) -> Result<Value> {
                 para.end_props = keep.clone();
             }
         }
-        body.paragraphs = nb.paragraphs;
+        body.paragraphs.splice(head..head, nb.paragraphs);
         Ok(())
     })?;
     fit_text_box(s, id)?;

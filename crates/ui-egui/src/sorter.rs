@@ -469,7 +469,18 @@ fn outline_estimate(s: &deckcraft_model::Slide) -> f32 {
 
 /// A text box of the slide as the outline shows it: a tab for each level.
 fn outline_text(tb: &deckcraft_model::text::TextBody) -> String {
-    tb.paragraphs.iter().map(|p| format!("{}{}", "\t".repeat(p.level as usize), p.text())).collect::<Vec<_>>().join("\n")
+    tb.paragraphs.iter().map(deckcraft_model::text::Paragraph::outline_line).collect::<Vec<_>>().join("\n")
+}
+
+/// `typed` was made from `text`, whose line breaks (`\u{b}`) the title's field shows as spaces: the
+/// breaks that were not typed over are put back.
+fn with_line_breaks(text: &str, typed: &str) -> String {
+    let (old, new): (Vec<char>, Vec<char>) = (text.chars().collect(), typed.chars().collect());
+    let same = |(o, n): &(&char, &char)| o == n || (**o == '\u{b}' && **n == ' ');
+    let head = old.iter().zip(&new).take_while(same).count();
+    let room = old.len().min(new.len()) - head;
+    let tail = old.iter().rev().zip(new.iter().rev()).take(room).take_while(same).count();
+    old.iter().take(head).chain(new.iter().take(new.len() - tail).skip(head)).chain(old.iter().skip(old.len() - tail)).collect()
 }
 
 /// What was typed in an outline field goes into the presentation at once; the draft is kept while the
@@ -482,14 +493,21 @@ fn outline_write(
     resp: &egui::Response,
     shape: Option<u32>,
     v: String,
+    words: &str,
     text: impl Fn(&deckcraft_model::Slide, u32) -> Option<String>,
     slide: deckcraft_model::SlideId,
 ) {
     let Some(shape) = shape else { return };
     if resp.changed() {
+        // The wheel can have shown another slide meanwhile: the words belong to this one.
+        if let Some(st) = app.session.active()
+            && let Some(own) = st.doc.slide_index(slide).filter(|i| *i != st.selection.slide)
+        {
+            let _ = app.run("slide.go", json!({"index": own}));
+        }
         let paused = app.typing_paused(ui.ctx());
         let field = deckcraft_engine::typing::Field::on_slide(slide, deckcraft_model::ShapeId(shape));
-        if let Err(e) = app.session.execute_typed("text.set", &json!({"id": shape, "text": v}), field, paused) {
+        if let Err(e) = app.session.execute_typed("text.set", &json!({"id": shape, "text": words, "typed": true}), field, paused) {
             app.set_status(e.to_string());
         }
         ui.ctx().request_repaint();
@@ -524,7 +542,9 @@ fn outline_slide(app: &mut SlideApp, ui: &mut Ui, t: &Tokens, i: usize, s: &deck
         if resp.gained_focus() {
             let _ = app.run("slide.go", json!({"index": i}));
         }
-        outline_write(app, ui, id, &resp, title_shape, v, |s, _| Some(s.title()), s.id);
+        let title = s.shapes.iter().find(|x| Some(x.id.0) == title_shape).and_then(|x| x.text.as_ref()).map(|b| b.text()).unwrap_or_default();
+        let words = with_line_breaks(&title, &v);
+        outline_write(app, ui, id, &resp, title_shape, v, &words, |s, _| Some(s.title()), s.id);
     });
     // Footer, date and slide-number placeholders are not outline text, as in PowerPoint.
     for sh in s.shapes.iter().filter(|x| !x.ph_type().is_some_and(|k| k.is_title() || k.is_footer_kind())) {
@@ -545,7 +565,8 @@ fn outline_slide(app: &mut SlideApp, ui: &mut Ui, t: &Tokens, i: usize, s: &deck
                 let _ = app.run("slide.go", json!({"index": i}));
             }
             let text = |s: &deckcraft_model::Slide, id: u32| s.shapes.iter().find(|x| x.id.0 == id)?.text.as_ref().map(outline_text);
-            outline_write(app, ui, id, &resp, Some(sh.id.0), v, text, s.id);
+            let words = v.clone();
+            outline_write(app, ui, id, &resp, Some(sh.id.0), v, &words, text, s.id);
         });
     }
     ui.add_space(6.0);

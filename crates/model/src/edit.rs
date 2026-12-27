@@ -457,19 +457,26 @@ fn pos_of_char(body: &TextBody, mut n: usize) -> Pos {
 /// keeps its run and paragraph formatting and new text takes the formatting where it lands. Text
 /// that shares nothing with the old text replaces it as plain text.
 pub fn replace_text(body: &mut TextBody, text: &str) {
+    if !retype(body, text) {
+        *body = TextBody { body: body.body.clone(), list_style: body.list_style.clone(), ..TextBody::from_text(text) };
+    }
+}
+
+/// [`replace_text`] for text that shares something with the old text; false, and nothing is changed,
+/// when it doesn't.
+pub fn retype(body: &mut TextBody, text: &str) -> bool {
     // Normalise line endings first so the common prefix/suffix cannot split a `\r\n` pair.
     let text = &text.replace("\r\n", "\n").replace('\r', "\n");
     let old: Vec<char> = body.text().chars().collect();
     let new: Vec<char> = text.chars().collect();
     if old == new {
-        return;
+        return true;
     }
     let pre = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
     let room = old.len().min(new.len()) - pre;
     let suf = old.iter().rev().zip(new.iter().rev()).take(room).take_while(|(a, b)| a == b).count();
     if pre == 0 && suf == 0 {
-        *body = TextBody { body: body.body.clone(), list_style: body.list_style.clone(), ..TextBody::from_text(text) };
-        return;
+        return false;
     }
     let a = pos_of_char(body, pre);
     let b = pos_of_char(body, old.len() - suf);
@@ -478,6 +485,7 @@ pub fn replace_text(body: &mut TextBody, text: &str) {
     if !mid.is_empty() {
         insert(body, at, &mid, None);
     }
+    true
 }
 
 /// End of the body.

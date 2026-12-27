@@ -786,3 +786,35 @@ fn alt_text_goes_to_the_object_it_is_shown_for() {
     want.sort();
     assert_eq!(now, want);
 }
+
+/// A new line is like the one above it, without its link; a line taken out whole takes nothing from
+/// the others, though they begin with the same letter; a tab in front sets the level.
+#[test]
+fn whole_lines_come_and_go_in_the_outline() {
+    use deckcraft_model::text::{Bullet, ParaProps, Paragraph, TextBody};
+    let mut text = TextBody::from_text("one\ntwo\nthree");
+    for (p, (level, bullet)) in text.paragraphs.iter_mut().zip([(0, "a"), (1, "b"), (2, "c")]) {
+        (p.level, p.props) = (level, ParaProps { bullet: Some(Bullet::Char { char: bullet.into() }), ..Default::default() });
+    }
+    text.paragraphs[1].runs = dressed().paragraphs[0].runs[3..].to_vec();
+    let mut h = outline_of(TextBody::from_text("Other"), text);
+    let before = bodies(&h)[1].paragraphs.clone();
+    let id = h.state().session.active().unwrap().doc.slides[0]
+        .shapes
+        .iter()
+        .find(|x| x.text.as_ref().is_some_and(|b| b.text().ends_with("three")))
+        .unwrap()
+        .id
+        .0;
+    let mut set = |text: &str| -> Vec<Paragraph> {
+        h.state_mut().run("text.set", json!({"id": id, "text": text, "typed": true})).unwrap();
+        bodies(&h)[1].paragraphs.clone()
+    };
+    let more = set("one\n\tlower\n\tnew\n\t\tthree");
+    assert_eq!((&more[..2], &more[3]), (&before[..2], &before[2]));
+    assert_eq!((more[2].text().as_str(), more[2].level, &more[2].props), ("new", 1, &before[1].props));
+    assert!(before[1].runs[0].props.link.is_some() && more[2].runs[0].props.link.is_none());
+    assert_eq!(set("one\n\t\tthree"), [before[0].clone(), before[2].clone()]);
+    let deeper = set("one\n\t\t\tthree");
+    assert_eq!((deeper[1].level, deeper[1].text().as_str(), &deeper[1].props), (3, "three", &before[2].props));
+}

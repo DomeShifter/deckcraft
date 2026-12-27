@@ -251,7 +251,7 @@ fn size_tab(app: &mut SlideApp, ui: &mut Ui, sh: &deckcraft_model::Shape, x: dec
     if ui.add(egui::TextEdit::multiline(&mut alt).id(edit_id).hint_text("Alt text").desired_rows(3).desired_width(f32::INFINITY)).changed() {
         // Kept with every letter, like the speaker notes: nothing that saves or leaves misses it.
         let paused = app.typing_paused(ui.ctx());
-        if let Err(e) = app.session.execute_typed("shape.altText", &json!({"text": alt}), field, paused) {
+        if let Err(e) = app.session.execute_typed("shape.altText", &json!({"ids": [sh.id.0], "text": alt}), field, paused) {
             app.set_status(e.to_string());
         }
         ui.ctx().request_repaint();

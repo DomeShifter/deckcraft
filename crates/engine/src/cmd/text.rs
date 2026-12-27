@@ -126,7 +126,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Text",
             [],
             None,
-            "{id?, text, cell?: [r, c]} — replaces the whole text, keeping the first run's formatting",
+            "{id?, text, cell?: [r, c], typed?: bool} — replaces the whole text, keeping the first run's formatting; `typed`: the text as the outline shows it (a tab per level) with something typed in it, so only what differs changes",
             has_slide,
             set
         ),

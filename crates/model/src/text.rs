@@ -666,6 +666,10 @@ impl Paragraph {
     pub fn text(&self) -> String {
         self.runs.iter().map(Run::content).collect()
     }
+    /// The paragraph as the outline shows it: a tab for each level.
+    pub fn outline_line(&self) -> String {
+        format!("{}{}", "\t".repeat(self.level.into()), self.text())
+    }
     pub fn char_len(&self) -> usize {
         self.runs.iter().map(Run::char_len).sum()
     }
