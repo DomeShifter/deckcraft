@@ -135,7 +135,15 @@ pub fn specs() -> Vec<CommandSpec> {
             quick_style
         ),
         cmd!("shape.rename", "Rename", ["Selection Pane"], None, "{name, id?}", has_selection, rename),
-        cmd!("shape.altText", "Alt Text", ["Shape Format", "Accessibility"], None, "{text, decorative?: bool, ids?}", has_selection, alt_text),
+        cmd!(
+            "shape.altText",
+            "Alt Text",
+            ["Shape Format", "Accessibility"],
+            None,
+            "{text, textTo?: id of the one object `text` is for (the others keep theirs), decorative?: bool, ids?}",
+            has_selection,
+            alt_text
+        ),
         cmd!("shape.visible", "Show/Hide", ["Selection Pane"], None, "{visible?: bool, ids?}", has_selection, visible),
         cmd!(
             "shape.lock",
@@ -351,9 +359,12 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn alt_text(s: &mut Session, p: &Value) -> Result<Value> {
     let text = str_param(p, "text").unwrap_or("").to_string();
+    let only = id_param(p, "textTo", "shape.altText")?;
     let deco = bool_param(p, "decorative");
     edit_shapes(s, p, "shape.altText", |sh| {
-        sh.descr = text.clone();
+        if only.is_none_or(|id| id == sh.id) {
+            sh.descr = text.clone();
+        }
         if let Some(d) = deco {
             sh.decorative = d;
         }

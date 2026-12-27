@@ -595,14 +595,14 @@ fn dlg_action(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) -> bool {
 }
 
 fn dlg_alt_text(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) -> bool {
-    let (cur, deco_now) = app
+    let (shown, cur, deco_now) = app
         .session
         .active()
         .map(|s| {
             let shapes = s.selected_shapes();
             let cur = shapes.first().map(|x| x.descr.clone()).unwrap_or_default();
             let deco = alt_text_starts_decorative(shapes.iter().map(|x| x.decorative));
-            (cur, deco)
+            (shapes.first().map(|x| x.id.0), cur, deco)
         })
         .unwrap_or_default();
     ui.label("How would you describe this object and its context to someone who is blind or has low vision?");
@@ -612,7 +612,9 @@ fn dlg_alt_text(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) -> bool {
     let deco = check(ui, d, "Mark as decorative", "deco", deco_now);
     let (ok, cancel) = buttons(ui, "OK");
     if ok {
-        run(app, "shape.altText", json!({"text": v, "decorative": deco}));
+        // The words are the shown object's; the mark goes to all that are picked, once it is changed.
+        let mark = (deco != deco_now).then_some(deco);
+        run(app, "shape.altText", json!({"text": v, "textTo": shown, "decorative": mark}));
     }
     ok || cancel
 }

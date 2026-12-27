@@ -452,6 +452,19 @@ fn pos_of_char(body: &TextBody, mut n: usize) -> Pos {
     end(body)
 }
 
+/// A field or an equation that `at` falls inside becomes plain text with its look, so that it can be
+/// cut there.
+fn open_at(body: &mut TextBody, at: Pos) {
+    let mut start = 0;
+    for r in body.paragraphs.get_mut(at.0).into_iter().flat_map(|p| &mut p.runs) {
+        let end = start + r.char_len();
+        if start < at.1 && at.1 < end {
+            r.kind = RunKind::Text;
+        }
+        start = end;
+    }
+}
+
 /// Make the body's plain text (paragraphs joined by `\n`) read `text`, as if it had been typed in
 /// place: only the span between the longest common prefix and suffix changes, so untouched text
 /// keeps its run and paragraph formatting and new text takes the formatting where it lands. Text
@@ -463,7 +476,7 @@ pub fn replace_text(body: &mut TextBody, text: &str) {
 }
 
 /// [`replace_text`] for text that shares something with the old text; false, and nothing is changed,
-/// when it doesn't.
+/// when it doesn't, or when the body would not read as `text` afterwards.
 pub fn retype(body: &mut TextBody, text: &str) -> bool {
     // Normalise line endings first so the common prefix/suffix cannot split a `\r\n` pair.
     let text = &text.replace("\r\n", "\n").replace('\r', "\n");
@@ -478,12 +491,19 @@ pub fn retype(body: &mut TextBody, text: &str) -> bool {
     if pre == 0 && suf == 0 {
         return false;
     }
+    let was = body.clone();
     let a = pos_of_char(body, pre);
     let b = pos_of_char(body, old.len() - suf);
+    open_at(body, a);
+    open_at(body, b);
     let at = delete(body, a, b);
     let mid: String = new.get(pre..new.len() - suf).unwrap_or(&[]).iter().collect();
     if !mid.is_empty() {
         insert(body, at, &mid, None);
+    }
+    if body.text() != *text {
+        *body = was;
+        return false;
     }
     true
 }
