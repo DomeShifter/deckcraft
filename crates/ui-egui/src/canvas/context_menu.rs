@@ -113,7 +113,10 @@ pub(crate) fn word_rows(app: &SlideApp, ui: &mut egui::Ui, w: &crate::squiggles:
 
 /// Ignore All, as the host draws it, if it does.
 pub(crate) fn ignore_row(app: &SlideApp, ui: &mut egui::Ui) -> bool {
-    app.host_word_rows.map_or_else(|| ui.button("Ignore All").clicked(), |rows| (rows.ignore)(ui))
+    match app.host_word_rows {
+        Some(rows) => (rows.ignore)(ui),
+        None => ui.button("Ignore All").clicked(),
+    }
 }
 
 fn spelling_menu(app: &mut SlideApp, ui: &mut egui::Ui, w: &crate::squiggles::MenuWord) {
