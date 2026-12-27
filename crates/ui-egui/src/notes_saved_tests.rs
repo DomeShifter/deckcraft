@@ -416,3 +416,100 @@ fn alt_text_is_kept_while_it_is_typed() {
     assert_eq!(h.state().session.active().unwrap().selected_shapes()[0].descr, "Sun");
     assert_eq!(steps(&h), before + 1);
 }
+
+/// Two text boxes under the title, the title and the first bold and 40 pt, with the outline open.
+fn outline_of_two_boxes() -> Harness {
+    use deckcraft_model::text::{RunProps, TextBody};
+    let (mut h, _) = deck(1);
+    for (y, words) in [(200, "First"), (350, "Second")] {
+        h.state_mut().run("insert.textBox", json!({"rect": [100, y, 400, 60], "text": words})).unwrap();
+        h.state_mut().run("text.exit", json!({})).unwrap();
+    }
+    let look = RunProps { bold: Some(true), size: Some(40.0), ..Default::default() };
+    let st = h.state_mut().session.active_mut().unwrap();
+    let slide = &mut std::sync::Arc::make_mut(&mut st.doc).slides[0];
+    let slide = std::sync::Arc::make_mut(slide);
+    let title = slide.shapes.iter_mut().find(|x| x.ph_type().is_some_and(|k| k.is_title())).unwrap();
+    title.text = Some(TextBody::from_text("Name"));
+    for sh in &mut slide.shapes {
+        for r in sh.text.iter_mut().flat_map(|b| &mut b.paragraphs).flat_map(|p| &mut p.runs) {
+            if ["Name", "First"].contains(&r.text.as_str()) {
+                r.props = look.clone();
+            }
+        }
+    }
+    h.state_mut().run("view.outline", json!({})).unwrap();
+    h.run_steps(2);
+    h
+}
+
+/// The slide's texts, each with its bold and size.
+fn looks(h: &Harness) -> Vec<(String, Option<bool>, Option<f64>)> {
+    let slide = &h.state().session.active().unwrap().doc.slides[0];
+    let of = |b: &deckcraft_model::text::TextBody| {
+        let r = b.paragraphs.first().and_then(|p| p.runs.first().map(|r| &r.props).or(Some(&p.end_props))).cloned().unwrap_or_default();
+        (b.text(), r.bold, r.size)
+    };
+    slide.shapes.iter().filter(|x| !x.ph_type().is_some_and(|k| k.is_footer_kind())).filter_map(|x| x.text.as_ref()).map(of).filter(|x| !x.0.is_empty()).collect()
+}
+
+/// Into the outline field that reads `words`: pick it all, delete it.
+fn empty_field(h: &mut Harness, words: &str) {
+    use egui_kittest::kittest::Queryable as _;
+    h.get_by(|n| {
+        matches!(n.role(), egui::accesskit::Role::TextInput | egui::accesskit::Role::MultilineTextInput) && n.value().as_deref() == Some(words)
+    })
+    .focus();
+    h.run_steps(2);
+    key(h, Key::A, Modifiers::COMMAND, false);
+    key(h, Key::Backspace, Modifiers::NONE, false);
+    h.run_steps(3);
+}
+
+/// An emptied text stays under the hands of the person who types: the next words are its words,
+/// not those of the box below it, and look as it did.
+#[test]
+fn an_emptied_outline_text_takes_the_next_words_and_keeps_its_look() {
+    let mut h = outline_of_two_boxes();
+    let look = |words: &str| (words.to_string(), Some(true), Some(40.0));
+    let second = ("Second".to_string(), None, None);
+    assert_eq!(looks(&h), [look("Name"), look("First"), second.clone()]);
+    empty_field(&mut h, "First");
+    assert_eq!(looks(&h), [look("Name"), second.clone()], "it is empty on the slide too");
+    letters(&mut h, "New");
+    assert_eq!(looks(&h), [look("Name"), look("New"), second]);
+}
+
+#[test]
+fn an_emptied_outline_title_keeps_its_look() {
+    let mut h = outline_of_two_boxes();
+    empty_field(&mut h, "Name");
+    letters(&mut h, "New");
+    assert_eq!(looks(&h)[0], ("New".to_string(), Some(true), Some(40.0)));
+}
+
+/// Undo in the alt text box of one object never brings back the words of another.
+#[test]
+fn undo_in_the_alt_text_stays_with_its_object() {
+    use egui_kittest::kittest::Queryable as _;
+    let (mut h, _) = deck(1);
+    rect(&mut h);
+    rect(&mut h);
+    let ids: Vec<u32> = h.state().session.active().unwrap().shapes().iter().rev().take(2).map(|x| x.id.0).collect();
+    h.state_mut().ui.pane = Some("format".into());
+    h.state_mut().ui.format_tab = "size".into();
+    for (id, words) in ids.iter().zip(["Sun", "Moon"]) {
+        h.state_mut().run("edit.select", json!({"ids": [id]})).unwrap();
+        h.run_steps(2);
+        h.get_by(|n| n.role() == egui::accesskit::Role::MultilineTextInput && n.placeholder() == Some("Alt text")).focus();
+        h.run_steps(2);
+        letters(&mut h, words);
+        h.run_steps(30);
+    }
+    for _ in 0..6 {
+        key(&mut h, Key::Z, Modifiers::COMMAND, false);
+        h.run_steps(2);
+        let alt = h.state().session.active().unwrap().shapes().iter().find(|x| x.id.0 == ids[1]).unwrap().descr.clone();
+        assert!("Moon".starts_with(&alt), "the second object reads {alt:?}");
+    }
+}
