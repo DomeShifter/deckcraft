@@ -520,3 +520,90 @@ fn undo_in_the_alt_text_stays_with_its_object() {
         assert!("Moon".starts_with(&alt), "the second object reads {alt:?}");
     }
 }
+
+/// A .pptx file numbers the objects of each slide afresh: here both titles are object 2.
+fn two_slides_from_a_file() -> Harness {
+    use deckcraft_engine::cmd::file::{open_presentation, save_bytes};
+    let (mut h, _) = deck(2);
+    let mut doc = (*h.state().session.active().unwrap().doc).clone();
+    for (slide, words) in doc.slides.iter_mut().zip(["One", "Two"]) {
+        let slide = std::sync::Arc::make_mut(slide);
+        let old = slide.shapes.iter().find(|x| x.ph_type().is_some_and(|k| k.is_title())).unwrap().id;
+        slide.shapes.retain(|x| x.id == old);
+        slide.shapes[0].id = deckcraft_model::ShapeId(2);
+        slide.shapes[0].text = Some(deckcraft_model::text::TextBody::from_text(words));
+    }
+    let file = save_bytes(&doc, "pptx").unwrap();
+    let doc = open_presentation("two.pptx", &file).unwrap();
+    assert!(doc.slides.iter().all(|s| s.shapes[0].id.0 == 2), "the file's own numbers");
+    h.state_mut().session.active_mut().unwrap().doc = std::sync::Arc::new(doc);
+    h.run_steps(3);
+    h
+}
+
+fn titles(h: &Harness) -> [String; 2] {
+    let slides = &h.state().session.active().unwrap().doc.slides;
+    [slides[0].title(), slides[1].title()]
+}
+
+/// Words typed in one slide's title and at once in the next one's are two undo steps, though both
+/// titles have the same number: Undo never takes back words on a slide that is out of sight.
+#[test]
+fn titles_with_the_same_number_on_two_slides_are_two_undo_steps() {
+    use egui_kittest::kittest::Queryable as _;
+    let mut h = two_slides_from_a_file();
+    h.state_mut().run("view.outline", json!({})).unwrap();
+    h.run_steps(2);
+    let before = steps(&h);
+    for words in ["One", "Two"] {
+        h.get_by(|n| n.role() == egui::accesskit::Role::TextInput && n.value().as_deref() == Some(words)).focus();
+        h.run_steps(2);
+        key(&mut h, Key::End, Modifiers::NONE, false);
+        letters(&mut h, "x");
+    }
+    assert_eq!(titles(&h), ["Onex", "Twox"]);
+    assert_eq!(steps(&h), before + 2);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(titles(&h), ["Onex", "Two"]);
+}
+
+/// Alt text for object 2 of the first slide and then of the second, `rest` frames after each.
+fn alt_text_on_both_slides(rest: usize) -> Harness {
+    use egui_kittest::kittest::Queryable as _;
+    let mut h = two_slides_from_a_file();
+    h.state_mut().ui.pane = Some("format".into());
+    h.state_mut().ui.format_tab = "size".into();
+    for (slide, words) in ["Sun", "Moon"].into_iter().enumerate() {
+        h.state_mut().run("slide.go", json!({"index": slide})).unwrap();
+        h.state_mut().run("edit.select", json!({"ids": [2]})).unwrap();
+        h.run_steps(2);
+        h.get_by(|n| n.role() == egui::accesskit::Role::MultilineTextInput && n.placeholder() == Some("Alt text")).focus();
+        h.run_steps(2);
+        letters(&mut h, words);
+        h.run_steps(rest);
+    }
+    assert_eq!(alts(&h), ["Sun", "Moon"]);
+    h
+}
+
+fn alts(h: &Harness) -> Vec<String> {
+    h.state().session.active().unwrap().doc.slides.iter().map(|s| s.shapes[0].descr.clone()).collect()
+}
+
+#[test]
+fn alt_texts_with_the_same_number_on_two_slides_are_two_undo_steps() {
+    let mut h = alt_text_on_both_slides(0);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(alts(&h), ["Sun", ""]);
+}
+
+#[test]
+fn undo_in_the_alt_text_stays_with_its_slide() {
+    let mut h = alt_text_on_both_slides(30);
+    for _ in 0..6 {
+        key(&mut h, Key::Z, Modifiers::COMMAND, false);
+        h.run_steps(2);
+        let now = alts(&h);
+        assert!("Moon".starts_with(&now[1]), "the second slide's object reads {:?}", now[1]);
+    }
+}
