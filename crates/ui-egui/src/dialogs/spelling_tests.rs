@@ -337,12 +337,14 @@ fn a_host_draws_its_own_rows_about_a_word() {
     let end = at(9);
     assert_eq!(word(deckcraft_geom::Point::new(end.x + 40.0, end.y)), None, "beside the text");
     assert_eq!(word(deckcraft_geom::Point::new(end.x - 5.0, end.y + 60.0)), None, "below it");
-    for host in [false, true] {
+    for (host, text) in [(false, "remember the plan"), (true, "remember the plan"), (false, "wrok plan"), (true, "wrok plan")] {
         let mut app = SlideApp::new(Session::with_new(), Services::default());
         app.session = Session::with_new();
         app.session
             .edit(|doc, _| {
-                std::sync::Arc::make_mut(&mut doc.slides[0]).notes = st.doc.slides[0].notes.clone();
+                let mut notes = st.doc.slides[0].notes.clone();
+                notes.paragraphs[0].runs = vec![deckcraft_model::Run::with(text, lang.clone())];
+                std::sync::Arc::make_mut(&mut doc.slides[0]).notes = notes;
                 Ok(())
             })
             .unwrap();
@@ -355,30 +357,28 @@ fn a_host_draws_its_own_rows_about_a_word() {
             app,
         );
         h.run_steps(8);
-        h.state_mut().squiggles.settle_notes("remember the plan", "xx-HR");
+        h.state_mut().squiggles.settle_notes(text, "xx-HR");
         let notes = h.query_all_by_role(Role::MultilineTextInput).next().map(|n| n.rect()).unwrap();
         right_click(&mut h, egui::pos2(notes.right() - 20.0, notes.top() + 8.0));
         assert!(h.state().squiggles.notes_menu.is_none(), "beside the words");
         right_click(&mut h, egui::pos2(notes.left() + 14.0, notes.top() + 8.0));
+        if text == "wrok plan" {
+            // A marked word: the host draws Ignore All too, and it does what the engine's own row does.
+            let (mine, other) = if host { ("Host: ignore", "Ignore All") } else { ("Ignore All", "Host: ignore") };
+            assert!(h.query_by_label(other).is_none());
+            h.get_by_label(mine).click();
+            h.run_steps(3);
+            assert!(h.query_by_label(mine).is_none(), "chosen: the menu closes");
+            h.state_mut().squiggles.settle_notes(text, "xx-HR");
+            right_click(&mut h, egui::pos2(notes.left() + 14.0, notes.top() + 8.0));
+            assert!(h.query_by_label(mine).is_none(), "ignored");
+            continue;
+        }
         assert_eq!(h.query_by_label("Host: remember xx-HR false").is_some(), host);
         if host {
             h.get_by_label("Host: remember xx-HR false").click();
             h.run_steps(3);
             assert!(h.query_by_label("Host: remember xx-HR false").is_none(), "chosen: the menu closes");
         }
-        // A marked word: the host draws Ignore All too, and it does what the engine's own row does.
-        let app = h.state_mut();
-        app.session.execute("slide.notes", &json!({"text": "wrok plan"})).unwrap();
-        app.squiggles.settle_notes("wrok plan", "xx-HR");
-        h.run_steps(3);
-        right_click(&mut h, egui::pos2(notes.left() + 14.0, notes.top() + 8.0));
-        let (mine, other) = if host { ("Host: ignore", "Ignore All") } else { ("Ignore All", "Host: ignore") };
-        assert!(h.query_by_label(other).is_none());
-        h.get_by_label(mine).click();
-        h.run_steps(3);
-        assert!(h.query_by_label(mine).is_none(), "chosen: the menu closes");
-        h.state_mut().squiggles.settle_notes("wrok plan", "xx-HR");
-        right_click(&mut h, egui::pos2(notes.left() + 14.0, notes.top() + 8.0));
-        assert!(h.query_by_label(mine).is_none(), "ignored");
     }
 }
