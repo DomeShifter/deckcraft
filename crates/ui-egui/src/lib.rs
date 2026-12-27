@@ -340,6 +340,8 @@ pub struct SlideApp {
     host_start: Option<u64>,
     /// Which parts of DeckCraft's own window are drawn (see [`HostChrome`]).
     pub(crate) host_chrome: HostChrome,
+    /// The host's rows about a word (see [`WordRows`]).
+    pub(crate) host_word_rows: Option<WordRows>,
     /// Owner/generation/cause bookkeeping for the canvas text IME producer.
     ime_tracker: egui::ime_context::ImeContextTracker,
     /// Canvas IME geometry for this pass: the caret while editing, or the selected shape.
@@ -371,6 +373,11 @@ pub struct SlideApp {
     /// render-only child viewports are rejected before they can create or overwrite an entry.
     ime_reset: HashMap<egui::ViewportId, ImeResetPhase>,
 }
+
+/// A host's own rows about a word in its right-click menu, instead of Add to Dictionary and also on
+/// a word that is spelt right: the word, its language tag, and whether it is marked as misspelt.
+/// Returns whether one was chosen (the menu closes).
+pub type WordRows = fn(&mut egui::Ui, word: &str, lang: &str, marked: bool) -> bool;
 
 /// The parts of DeckCraft's window a host can switch off when it draws its own menus, toolbar
 /// and status line around the slides. Every command stays reachable through the session

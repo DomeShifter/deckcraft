@@ -284,3 +284,84 @@ fn notes_menu_language_dialog_and_repeated_words() {
     let st = h.state().session.active().unwrap().clone();
     assert!(h.state_mut().squiggles.settle(&st).is_empty(), "nothing in text marked Do Not Check is flagged, repeats included");
 }
+
+/// A host's rows about a word: on any word of a shape or the notes, with its language and whether it is marked,
+/// instead of Add to Dictionary. Without a host a word that is right has no rows.
+#[test]
+fn a_host_draws_its_own_rows_about_a_word() {
+    let _gpu = crate::gpu_lock::gpu_lock();
+    use egui::accesskit::Role;
+    fn rows(ui: &mut egui::Ui, word: &str, lang: &str, marked: bool) -> bool {
+        ui.button(format!("Host: {word} {lang} {marked}")).clicked()
+    }
+    let dic = "6\nthe\nplan\nremember\nis\ngood\nwork\n";
+    deckcraft_engine::spell::install("xx-HR", deckcraft_engine::spell::Dictionary::parse(b"SET UTF-8\n", dic.as_bytes()));
+    let mut app = SlideApp::new(Session::with_new(), Services::default());
+    app.session.execute("slide.layout", &json!({"layout": "blank"})).ok();
+    let id = app
+        .session
+        .execute("shape.insert", &json!({"preset": "rect", "rect": [80, 120, 700, 160], "text": "plan wrok"}))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    app.session.execute("format.size", &json!({"size": 40})).unwrap();
+    app.session.execute("format.language", &json!({"lang": "xx-HR"})).unwrap();
+    let lang = deckcraft_model::RunProps { lang: Some("xx-HR".into()), ..Default::default() };
+    app.session
+        .edit(|doc, _| {
+            std::sync::Arc::make_mut(&mut doc.slides[0]).notes = deckcraft_model::TextBody {
+                paragraphs: vec![deckcraft_model::Paragraph {
+                    runs: vec![deckcraft_model::Run::with("remember the plan", lang.clone())],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            Ok(())
+        })
+        .unwrap();
+    // The words as they are found, by the text's own carets.
+    let sid = deckcraft_model::ShapeId(id as u32);
+    let st = app.session.active().unwrap().clone();
+    let at = |ch: usize| {
+        let sel = deckcraft_engine::TextSel { shape: sid, caret: (0, ch), ..Default::default() };
+        let (a, b) = deckcraft_engine::cmd::text::caret_line(&st, &sel).unwrap();
+        deckcraft_geom::Point::new(a.x, (a.y + b.y) / 2.0)
+    };
+    let word = |p| crate::squiggles::plain_word_at(&st, p, 2.0).map(|w| (w.word, w.lang, w.marked));
+    let hit = |w: &str| Some((w.to_string(), "xx-HR".to_string(), false));
+    assert_eq!(word(at(1)), hit("plan"));
+    assert_eq!(word(at(7)), hit("wrok"));
+    let end = at(9);
+    assert_eq!(word(deckcraft_geom::Point::new(end.x + 40.0, end.y)), None, "beside the text");
+    assert_eq!(word(deckcraft_geom::Point::new(end.x - 5.0, end.y + 60.0)), None, "below it");
+    for host in [false, true] {
+        let mut app = SlideApp::new(Session::with_new(), Services::default());
+        app.session = Session::with_new();
+        app.session
+            .edit(|doc, _| {
+                std::sync::Arc::make_mut(&mut doc.slides[0]).notes = st.doc.slides[0].notes.clone();
+                Ok(())
+            })
+            .unwrap();
+        app.set_word_rows(host.then_some(rows as crate::WordRows));
+        let mut h = Harness::builder().with_size(egui::vec2(1100.0, 760.0)).build_ui_state(
+            |ui, app: &mut SlideApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app,
+        );
+        h.run_steps(8);
+        h.state_mut().squiggles.settle_notes("remember the plan", "xx-HR");
+        let notes = h.query_all_by_role(Role::MultilineTextInput).next().map(|n| n.rect()).unwrap();
+        right_click(&mut h, egui::pos2(notes.right() - 20.0, notes.top() + 8.0));
+        assert!(h.state().squiggles.notes_menu.is_none(), "beside the words");
+        right_click(&mut h, egui::pos2(notes.left() + 14.0, notes.top() + 8.0));
+        assert_eq!(h.query_by_label("Host: remember xx-HR false").is_some(), host);
+        if host {
+            h.get_by_label("Host: remember xx-HR false").click();
+            h.run_steps(3);
+            assert!(h.query_by_label("Host: remember xx-HR false").is_none(), "chosen: the menu closes");
+        }
+    }
+}

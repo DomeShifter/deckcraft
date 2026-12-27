@@ -194,12 +194,16 @@ pub struct Squiggles {
     ignored: Vec<String>,
 }
 
-/// A misspelt word under the pointer, with corrections.
+/// The word under the pointer, with corrections when it is misspelt.
 #[derive(Clone, Debug)]
 pub struct MenuWord {
     pub tag: Tag,
     pub start: usize,
     pub word: String,
+    /// Its language tag.
+    pub lang: String,
+    /// It is flagged; a word that is right only gets a host's rows ([`crate::WordRows`]).
+    pub marked: bool,
     pub suggestions: Vec<String>,
     /// A repeated word: Delete Repeated Word removes characters `from..start + word`.
     pub delete_from: Option<usize>,
@@ -258,7 +262,43 @@ pub fn menu_word(pp: &Paragraph, default: &str, tag: Tag, start: usize) -> Optio
     let w = deckcraft_engine::spell::misspelt(pp, default, &[]).into_iter().find(|w| w.start == start)?;
     let suggestions =
         if w.repeated.is_some() { vec![] } else { deckcraft_engine::spell::dictionary(&w.lang).map(|d| d.suggest(&w.text, 5)).unwrap_or_default() };
-    Some(MenuWord { tag, start, word: w.text, suggestions, delete_from: w.repeated })
+    Some(MenuWord { tag, start, word: w.text, lang: w.lang, marked: true, suggestions, delete_from: w.repeated })
+}
+
+/// The word of `pp` that character position `at` is in or at the edge of, right or wrong.
+pub fn plain_word(pp: &Paragraph, default: &str, tag: Tag, at: usize) -> Option<(MenuWord, usize)> {
+    let w = deckcraft_engine::spell::paragraph_words(pp, default).into_iter().find(|w| w.start <= at && at <= w.end)?;
+    Some((MenuWord { tag, start: w.start, word: w.text, lang: w.lang, marked: false, suggestions: vec![], delete_from: None }, w.end))
+}
+
+/// The word at slide point `p` in the text being edited or the selected shape, right or wrong.
+pub fn plain_word_at(st: &DocState, p: Point, tol: f64) -> Option<MenuWord> {
+    use deckcraft_engine::{TextSel, cmd};
+    let id = match (&st.selection.text, st.selection.shapes.as_slice()) {
+        (Some(t), _) if !t.notes => t.shape,
+        (_, [id]) => *id,
+        _ => return None,
+    };
+    let cell = match cmd::table::table_frame(st, st.shape(id)?) {
+        Some(f) => Some(f.cell_at(f.local(p))?),
+        None => None,
+    };
+    let mut sel = TextSel { shape: id, cell, ..Default::default() };
+    let (para, ch) = cmd::text::text_pos_at(st, &sel, p);
+    let tag = match cell {
+        Some((row, col)) => Tag::Cell { id, row, col, para },
+        None => Tag::Shape { id, para },
+    };
+    let (word, end) = plain_word(&paragraph_of(st, tag)?, &default_lang(st), tag, ch)?;
+    // On the word itself, not in the empty room beside or below its line.
+    let mut ends = [word.start, end].into_iter().filter_map(|c| {
+        sel.caret = (para, c);
+        cmd::text::caret_line(st, &sel)
+    });
+    let ((a, b), (c, d)) = (ends.next()?, ends.next()?);
+    let (x0, x1) = (a.x.min(b.x).min(c.x).min(d.x), a.x.max(b.x).max(c.x).max(d.x));
+    let (y0, y1) = (a.y.min(b.y).min(c.y).min(d.y), a.y.max(b.y).max(c.y).max(d.y));
+    (p.x >= x0 - tol && p.x <= x1 + tol && p.y >= y0 - tol && p.y <= y1 + tol).then_some(word)
 }
 
 fn slot(k: Kind) -> usize {

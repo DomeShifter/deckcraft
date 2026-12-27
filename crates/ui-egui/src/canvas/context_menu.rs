@@ -13,7 +13,8 @@ pub(super) fn context_menu(app: &mut SlideApp, resp: &egui::Response) {
             edit_points_menu(app, ui, &sh);
             return;
         }
-        // A misspelt word under the pointer: its suggestions, then Ignore All and Add to Dictionary.
+        // A misspelt word under the pointer: its suggestions, then Ignore All and Add to Dictionary (or the
+        // host's rows, which are also there on a word that is right).
         if let Some(w) = app.squiggles.menu_word.clone() {
             spelling_menu(app, ui, &w);
         }
@@ -101,7 +102,22 @@ fn edit_points_menu(app: &mut SlideApp, ui: &mut egui::Ui, sh: &deckcraft_model:
     }
 }
 
+/// The host's rows about `w`, if it has any (a word written twice is right). Closes the menu when one is chosen.
+pub(crate) fn word_rows(app: &SlideApp, ui: &mut egui::Ui, w: &crate::squiggles::MenuWord) -> bool {
+    let Some(rows) = app.host_word_rows else { return false };
+    if rows(ui, &w.word, &w.lang, w.marked && w.delete_from.is_none()) {
+        ui.close();
+    }
+    true
+}
+
 fn spelling_menu(app: &mut SlideApp, ui: &mut egui::Ui, w: &crate::squiggles::MenuWord) {
+    if !w.marked {
+        if word_rows(app, ui, w) {
+            ui.separator();
+        }
+        return;
+    }
     if let Some(from) = w.delete_from {
         if ui.button(egui::RichText::new("Delete Repeated Word").strong()).clicked() {
             let cut: String = format!("{}{}", " ".repeat(w.start - from), w.word);
@@ -161,7 +177,7 @@ fn spelling_menu(app: &mut SlideApp, ui: &mut egui::Ui, w: &crate::squiggles::Me
         app.squiggles.menu_word = None;
         ui.close();
     }
-    if ui.button("Add to Dictionary").clicked() {
+    if !word_rows(app, ui, w) && ui.button("Add to Dictionary").clicked() {
         if let Err(e) = app.session.execute("review.addToDictionary", &json!({"word": w.word})) {
             app.set_status(e.to_string());
         }
