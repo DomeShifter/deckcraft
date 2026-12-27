@@ -230,6 +230,8 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
             wheel_navigation(app, ui, carry_id, doc_uid);
         }
     }
+    let found = crate::findmarks::quads(app);
+    offset = crate::findmarks::reveal(app, &found, content_rect, scale, avail, offset);
     offset.x = offset.x.clamp(0.0, overflow.x);
     offset.y = offset.y.clamp(0.0, overflow.y);
     // On the physical pixel grid, so the slide texture is one texel per device pixel (#184). The
@@ -336,6 +338,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     }
     pointer(app, ui, &resp, xf);
     if !app.anim_preview_active() {
+        crate::findmarks::paint(app, &painter, &found, |p| xf.to_screen(p));
         overlays(app, ui, &painter, xf, &t);
         ime_output(app, ui, xf);
         media_bar(app, ui, xf);

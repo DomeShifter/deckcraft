@@ -22,6 +22,7 @@ pub mod control;
 pub mod dialogs;
 pub mod doc_window;
 pub mod eyedropper;
+pub mod findmarks;
 pub mod icons;
 pub mod media;
 pub mod menus;
@@ -286,6 +287,8 @@ pub struct SlideApp {
     pub slide_rect: Option<egui::Rect>,
     /// Where the canvas texture (the slide and the pasteboard drawn around it) is on screen.
     pub canvas_region: Option<egui::Rect>,
+    /// Words a host app's Find bar wants marked.
+    pub find_marks: findmarks::FindMarks,
     pub palette: Option<(String, usize)>,
     /// Integrated title bar (macOS traffic lights over our chrome).
     pub integrated_titlebar: bool,

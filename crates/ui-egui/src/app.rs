@@ -78,6 +78,7 @@ impl SlideApp {
             canvas_scale: 1.0,
             slide_rect: None,
             canvas_region: None,
+            find_marks: Default::default(),
             palette: None,
             integrated_titlebar: false,
             backstage: None,

@@ -214,9 +214,11 @@ pub fn notes_pane(app: &mut SlideApp, ui: &mut Ui) {
                 .max_height(ui.available_height())
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    crate::notes::editor(ui, &mut draft, &look, |e| {
+                    let out = crate::notes::editor(ui, &mut draft, &look, |e| {
                         e.id(id).hint_text("Click to add notes").frame(egui::Frame::NONE).desired_width(f32::INFINITY).desired_rows(2)
-                    })
+                    });
+                    crate::findmarks::paint_notes(app, ui, &draft.body, &out.galley, out.galley_pos, t.dark);
+                    out
                 })
                 .inner;
             let r = out.response.response.clone();
