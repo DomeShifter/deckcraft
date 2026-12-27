@@ -294,6 +294,7 @@ fn a_host_draws_its_own_rows_about_a_word() {
     fn rows(ui: &mut egui::Ui, word: &str, lang: &str, marked: bool) -> bool {
         ui.button(format!("Host: {word} {lang} {marked}")).clicked()
     }
+    let host_rows = crate::WordRows { ignore: |ui| ui.button("Host: ignore").clicked(), about: rows };
     let dic = "6\nthe\nplan\nremember\nis\ngood\nwork\n";
     deckcraft_engine::spell::install("xx-HR", deckcraft_engine::spell::Dictionary::parse(b"SET UTF-8\n", dic.as_bytes()));
     let mut app = SlideApp::new(Session::with_new(), Services::default());
@@ -345,7 +346,7 @@ fn a_host_draws_its_own_rows_about_a_word() {
                 Ok(())
             })
             .unwrap();
-        app.set_word_rows(host.then_some(rows as crate::WordRows));
+        app.set_word_rows(host.then_some(host_rows));
         let mut h = Harness::builder().with_size(egui::vec2(1100.0, 760.0)).build_ui_state(
             |ui, app: &mut SlideApp| {
                 app.logic(ui.ctx());
@@ -365,5 +366,19 @@ fn a_host_draws_its_own_rows_about_a_word() {
             h.run_steps(3);
             assert!(h.query_by_label("Host: remember xx-HR false").is_none(), "chosen: the menu closes");
         }
+        // A marked word: the host draws Ignore All too, and it does what the engine's own row does.
+        let app = h.state_mut();
+        app.session.execute("slide.notes", &json!({"text": "wrok plan"})).unwrap();
+        app.squiggles.settle_notes("wrok plan", "xx-HR");
+        h.run_steps(3);
+        right_click(&mut h, egui::pos2(notes.left() + 14.0, notes.top() + 8.0));
+        let (mine, other) = if host { ("Host: ignore", "Ignore All") } else { ("Ignore All", "Host: ignore") };
+        assert!(h.query_by_label(other).is_none());
+        h.get_by_label(mine).click();
+        h.run_steps(3);
+        assert!(h.query_by_label(mine).is_none(), "chosen: the menu closes");
+        h.state_mut().squiggles.settle_notes("wrok plan", "xx-HR");
+        right_click(&mut h, egui::pos2(notes.left() + 14.0, notes.top() + 8.0));
+        assert!(h.query_by_label(mine).is_none(), "ignored");
     }
 }

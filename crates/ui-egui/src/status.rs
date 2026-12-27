@@ -296,7 +296,7 @@ pub fn notes_pane(app: &mut SlideApp, ui: &mut Ui) {
                             ui.close();
                         }
                     }
-                    if ui.button("Ignore All").clicked() {
+                    if crate::canvas::context_menu::ignore_row(app, ui) {
                         app.squiggles.ignore(&w.word);
                         ui.close();
                     }

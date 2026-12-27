@@ -105,10 +105,15 @@ fn edit_points_menu(app: &mut SlideApp, ui: &mut egui::Ui, sh: &deckcraft_model:
 /// The host's rows about `w`, if it has any (a word written twice is right). Closes the menu when one is chosen.
 pub(crate) fn word_rows(app: &SlideApp, ui: &mut egui::Ui, w: &crate::squiggles::MenuWord) -> bool {
     let Some(rows) = app.host_word_rows else { return false };
-    if rows(ui, &w.word, &w.lang, w.marked && w.delete_from.is_none()) {
+    if (rows.about)(ui, &w.word, &w.lang, w.marked && w.delete_from.is_none()) {
         ui.close();
     }
     true
+}
+
+/// Ignore All, as the host draws it, if it does.
+pub(crate) fn ignore_row(app: &SlideApp, ui: &mut egui::Ui) -> bool {
+    app.host_word_rows.map_or_else(|| ui.button("Ignore All").clicked(), |rows| (rows.ignore)(ui))
 }
 
 fn spelling_menu(app: &mut SlideApp, ui: &mut egui::Ui, w: &crate::squiggles::MenuWord) {
@@ -172,7 +177,7 @@ fn spelling_menu(app: &mut SlideApp, ui: &mut egui::Ui, w: &crate::squiggles::Me
             ui.close();
         }
     }
-    if ui.button("Ignore All").clicked() {
+    if ignore_row(app, ui) {
         app.squiggles.ignore(&w.word);
         app.squiggles.menu_word = None;
         ui.close();
