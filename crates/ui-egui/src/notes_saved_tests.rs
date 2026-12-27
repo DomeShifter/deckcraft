@@ -1,0 +1,400 @@
+//! Speaker notes are part of the presentation while they are typed, and Delete and Cut take a slide
+//! only from somebody who works in the list of slides.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
+use serde_json::json;
+
+use super::{Services, SlideApp, ViewMode};
+use crate::Session;
+
+type Harness = egui_kittest::Harness<'static, SlideApp>;
+/// What the page was handed to save.
+type Saves = Rc<RefCell<Vec<Vec<u8>>>>;
+
+/// A deck of `slides` slides, the first one shown; the page keeps what it is handed to save.
+fn deck(slides: usize) -> (Harness, Saves) {
+    let saves: Saves = Rc::default();
+    let kept = saves.clone();
+    let services = Services {
+        host_save: Some(Box::new(move |_: &str, bytes: &[u8], _: bool| {
+            kept.borrow_mut().push(bytes.to_vec());
+            Ok(())
+        })),
+        ..Default::default()
+    };
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(1200.0, 800.0)).with_step_dt(0.05).build_ui_state(
+        |ui, app: &mut SlideApp| {
+            app.logic(ui.ctx());
+            app.ui(ui);
+        },
+        SlideApp::new(Session::with_new(), services),
+    );
+    h.run_steps(2);
+    for _ in 1..slides {
+        h.state_mut().run("slide.new", json!({})).unwrap();
+    }
+    h.state_mut().run("slide.go", json!({"index": 0})).unwrap();
+    h.run_steps(3);
+    (h, saves)
+}
+
+fn notes(h: &Harness, slide: usize) -> String {
+    h.state().session.active().unwrap().doc.slides[slide].notes_text()
+}
+
+fn count(h: &Harness) -> usize {
+    h.state().session.active().unwrap().doc.slides.len()
+}
+
+fn shapes(h: &Harness) -> usize {
+    h.state().session.active().unwrap().shapes().len()
+}
+
+fn steps(h: &Harness) -> usize {
+    h.state().session.active().unwrap().history.undo.len()
+}
+
+fn key(h: &mut Harness, key: Key, modifiers: Modifiers, repeat: bool) {
+    h.event(Event::Key { key, physical_key: None, pressed: true, repeat, modifiers });
+    h.run_steps(1);
+}
+
+fn delete(h: &mut Harness) {
+    key(h, Key::Delete, Modifiers::NONE, false);
+    h.event(Event::Key { key: Key::Delete, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+}
+
+/// Press and release end a frame each, as in a browser.
+fn click(h: &mut Harness, pos: Pos2) {
+    h.event(Event::PointerMoved(pos));
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+}
+
+/// The first slide in the list of slides.
+fn in_list(h: &Harness) -> Pos2 {
+    pos2(h.state().ui.thumbs_width / 2.0, h.state().slide_rect.unwrap().min.y.max(200.0))
+}
+
+/// Beside the slide: nothing is picked there.
+fn beside_slide(h: &Harness) -> Pos2 {
+    let r = h.state().slide_rect.unwrap();
+    pos2(r.max.x + 6.0, r.center().y)
+}
+
+fn notes_box() -> egui::Id {
+    egui::Id::unique("notes_edit")
+}
+
+fn write(h: &mut Harness) {
+    h.ctx.memory_mut(|m| m.request_focus(notes_box()));
+    h.run_steps(2);
+    assert!(h.ctx.memory(|m| m.has_focus(notes_box())), "the notes box has the keyboard");
+}
+
+fn letters(h: &mut Harness, text: &str) {
+    for c in text.chars() {
+        h.event(Event::Text(c.to_string()));
+        h.run_steps(1);
+    }
+}
+
+fn caret(h: &Harness, id: egui::Id) -> usize {
+    egui::text_edit::TextEditState::load(&h.ctx, id).unwrap().cursor.char_range().unwrap().primary.index.0
+}
+
+/// A rectangle on the slide, picked.
+fn rect(h: &mut Harness) {
+    h.state_mut().run("shape.insert", json!({"preset": "rect", "rect": [300, 200, 200, 100]})).unwrap();
+    h.state_mut().run("text.exit", json!({})).unwrap();
+    h.run_steps(2);
+    let sel = &h.state().session.active().unwrap().selection;
+    assert!(sel.shapes.len() == 1 && sel.text.is_none(), "the rectangle is picked, not its words");
+}
+
+#[test]
+fn typed_notes_are_in_the_presentation_while_the_box_has_the_keyboard() {
+    let (mut h, _) = deck(1);
+    h.state_mut().save();
+    h.run_steps(1);
+    assert!(!h.state().session.active().unwrap().is_dirty());
+    write(&mut h);
+    letters(&mut h, "hello");
+    assert!(h.ctx.memory(|m| m.has_focus(notes_box())));
+    assert_eq!(notes(&h, 0), "hello");
+    assert!(h.state().session.active().unwrap().is_dirty(), "the page knows of it at once");
+}
+
+#[test]
+fn a_stretch_of_typing_is_one_undo_step_and_a_pause_starts_another() {
+    let (mut h, _) = deck(1);
+    let before = steps(&h);
+    write(&mut h);
+    letters(&mut h, "one");
+    assert_eq!(steps(&h), before + 1, "three letters, one step");
+    // Three seconds.
+    h.run_steps(60);
+    letters(&mut h, " two");
+    assert_eq!(steps(&h), before + 2);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    h.run_steps(2);
+    assert_eq!(notes(&h, 0), "one");
+    assert_eq!(h.state().notes_buf.2.text, "one", "the box shows what the presentation has");
+    letters(&mut h, "!");
+    assert_eq!(notes(&h, 0), "one!", "typing goes on where the box stands");
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    h.run_steps(2);
+    assert_eq!(notes(&h, 0), "one");
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    h.run_steps(2);
+    assert_eq!(notes(&h, 0), "");
+}
+
+/// Something else changed between two letters: undoing the letters after it leaves it alone.
+#[test]
+fn another_edit_ends_the_stretch() {
+    let (mut h, _) = deck(1);
+    write(&mut h);
+    letters(&mut h, "a");
+    let had = shapes(&h);
+    h.state_mut().run("shape.insert", json!({"preset": "rect", "rect": [10, 10, 50, 50]})).unwrap();
+    h.ctx.memory_mut(|m| m.request_focus(notes_box()));
+    h.run_steps(2);
+    letters(&mut h, "b");
+    assert_eq!(notes(&h, 0), "ab");
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    h.run_steps(1);
+    assert_eq!((notes(&h, 0).as_str(), shapes(&h)), ("a", had + 1));
+}
+
+/// A colleague's words before the caret move it along; words after it leave it where it is.
+#[test]
+fn the_caret_stays_at_its_words_when_the_notes_change_under_it() {
+    let (mut h, _) = deck(1);
+    h.state_mut().run("slide.notes", json!({"text": "red blue"})).unwrap();
+    write(&mut h);
+    key(&mut h, Key::End, Modifiers::COMMAND, false);
+    for _ in 0..4 {
+        key(&mut h, Key::ArrowLeft, Modifiers::NONE, false);
+    }
+    assert_eq!(caret(&h, notes_box()), 4);
+    h.state_mut().run("slide.notes", json!({"text": "red blue green"})).unwrap();
+    h.run_steps(2);
+    assert_eq!(h.state().notes_buf.2.text, "red blue green");
+    assert_eq!(caret(&h, notes_box()), 4);
+    h.state_mut().run("slide.notes", json!({"text": "dark red blue green"})).unwrap();
+    h.run_steps(2);
+    assert_eq!(caret(&h, notes_box()), 9);
+    letters(&mut h, "x");
+    assert_eq!(notes(&h, 0), "dark red xblue green");
+}
+
+#[test]
+fn ctrl_s_in_the_notes_box_saves_the_letters_typed_with_it() {
+    let (mut h, saves) = deck(1);
+    write(&mut h);
+    letters(&mut h, "not");
+    h.input_mut().events.extend([
+        Event::Text("e".into()),
+        Event::Key { key: Key::S, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND },
+    ]);
+    h.run_steps(2);
+    let saves = saves.borrow();
+    assert_eq!(saves.len(), 1, "saved once");
+    let mut s = Session::new();
+    let data = deckcraft_engine::cmd::base64_encode(&saves[0]);
+    s.execute("file.openBytes", &json!({"name": "saved.deckcraft", "data": data})).unwrap();
+    assert_eq!(s.doc().unwrap().doc.slides[0].notes_text(), "note");
+    assert!(h.ctx.memory(|m| m.has_focus(notes_box())), "and typing can go on");
+}
+
+/// The box is one field for all slides: its own undo must not carry one slide's words to another.
+#[test]
+fn undo_in_the_box_never_brings_another_slides_notes() {
+    let (mut h, _) = deck(2);
+    h.state_mut().run("slide.notes", json!({"index": 1, "text": "second"})).unwrap();
+    write(&mut h);
+    letters(&mut h, "first");
+    h.run_steps(60);
+    h.state_mut().run("slide.go", json!({"index": 1})).unwrap();
+    write(&mut h);
+    for _ in 0..4 {
+        key(&mut h, Key::Z, Modifiers::COMMAND, false);
+    }
+    assert_eq!((notes(&h, 0).as_str(), notes(&h, 1).as_str()), ("first", "second"));
+}
+
+#[test]
+fn the_notes_page_keeps_what_is_typed_too() {
+    let (mut h, _) = deck(2);
+    h.state_mut().run("view.notesPage", json!({})).unwrap();
+    h.run_steps(2);
+    let id = egui::Id::unique(("notespage-edit", 0usize));
+    h.ctx.memory_mut(|m| m.request_focus(id));
+    h.run_steps(2);
+    let before = steps(&h);
+    letters(&mut h, "page");
+    assert!(h.ctx.memory(|m| m.has_focus(id)));
+    assert_eq!((notes(&h, 0).as_str(), steps(&h)), ("page", before + 1));
+}
+
+/// The outline's title and text boxes had the same fault as the notes.
+#[test]
+fn the_outline_keeps_what_is_typed_too() {
+    let (mut h, _) = deck(1);
+    h.state_mut().run("view.outline", json!({})).unwrap();
+    h.run_steps(2);
+    use egui_kittest::kittest::Queryable as _;
+    h.get_by(|n| n.role() == egui::accesskit::Role::TextInput && n.placeholder() == Some("Slide title")).focus();
+    h.run_steps(2);
+    let before = steps(&h);
+    letters(&mut h, "Plan");
+    assert_eq!(h.state().session.active().unwrap().doc.slides[0].title(), "Plan");
+    assert_eq!(steps(&h), before + 1);
+}
+
+#[test]
+fn delete_after_the_object_has_gone_leaves_the_slide() {
+    let (mut h, _) = deck(3);
+    rect(&mut h);
+    let had = shapes(&h);
+    delete(&mut h);
+    assert_eq!(shapes(&h), had - 1);
+    delete(&mut h);
+    for _ in 0..3 {
+        key(&mut h, Key::Delete, Modifiers::NONE, true);
+    }
+    key(&mut h, Key::Backspace, Modifiers::NONE, false);
+    assert_eq!((count(&h), shapes(&h)), (3, had - 1));
+}
+
+/// The list was used first, then an object was picked with the keyboard: the list is left.
+#[test]
+fn an_object_picked_after_the_list_was_used_leaves_the_list() {
+    let (mut h, _) = deck(3);
+    let p = in_list(&h);
+    click(&mut h, p);
+    rect(&mut h);
+    delete(&mut h);
+    delete(&mut h);
+    assert_eq!(count(&h), 3);
+}
+
+#[test]
+fn delete_in_the_list_takes_the_slide_once_however_long_the_key_is_held() {
+    let (mut h, _) = deck(4);
+    rect(&mut h);
+    let p = in_list(&h);
+    click(&mut h, p);
+    assert!(h.state().session.active().unwrap().selection.shapes.is_empty());
+    key(&mut h, Key::Delete, Modifiers::NONE, false);
+    assert_eq!(count(&h), 3, "working in the list, Delete takes the slide");
+    for _ in 0..5 {
+        key(&mut h, Key::Delete, Modifiers::NONE, true);
+    }
+    assert_eq!(count(&h), 3, "the key held down takes no more");
+    delete(&mut h);
+    assert_eq!(count(&h), 2, "pressed again, it takes the next");
+}
+
+#[test]
+fn cut_takes_a_slide_only_in_the_list() {
+    let (mut h, _) = deck(3);
+    let p = beside_slide(&h);
+    click(&mut h, p);
+    h.event(Event::Cut);
+    h.run_steps(2);
+    assert_eq!(count(&h), 3, "nothing picked, nothing cut");
+    let p = in_list(&h);
+    click(&mut h, p);
+    h.event(Event::Cut);
+    h.run_steps(2);
+    assert_eq!(count(&h), 2);
+}
+
+/// Edit > Delete and Edit > Cut run the command without saying what: what the person works in decides.
+#[test]
+fn the_menus_delete_follows_what_the_person_works_in() {
+    for id in ["edit.delete", "edit.cut"] {
+        let (mut h, _) = deck(3);
+        let p = beside_slide(&h);
+        click(&mut h, p);
+        h.state_mut().run(id, json!({})).unwrap();
+        assert_eq!(count(&h), 3, "{id} beside the slide");
+        let p = in_list(&h);
+        click(&mut h, p);
+        h.state_mut().run(id, json!({})).unwrap();
+        assert_eq!(count(&h), 2, "{id} in the list");
+        // Its name says what it takes.
+        let p = beside_slide(&h);
+        click(&mut h, p);
+        h.state_mut().run("slide.delete", json!({})).unwrap();
+        assert_eq!(count(&h), 1);
+    }
+}
+
+#[test]
+fn no_slide_goes_while_the_theme_is_edited() {
+    for list_first in [false, true] {
+        let (mut h, _) = deck(3);
+        if list_first {
+            let p = in_list(&h);
+            click(&mut h, p);
+        }
+        h.state_mut().run("view.slideMaster", json!({"master": 0})).unwrap();
+        h.run_steps(2);
+        for _ in 0..3 {
+            delete(&mut h);
+        }
+        h.event(Event::Cut);
+        h.run_steps(2);
+        let p = in_list(&h);
+        click(&mut h, p);
+        delete(&mut h);
+        let _ = h.state_mut().run("edit.delete", json!({}));
+        let _ = h.state_mut().run("edit.cut", json!({"scope": "slides"}));
+        let _ = h.state_mut().run("slide.delete", json!({}));
+        assert_eq!(count(&h), 3, "list used first: {list_first}");
+    }
+}
+
+/// In the grid the slides are what one works in, also when an object was picked before.
+#[test]
+fn in_the_grid_delete_takes_the_slide_not_an_object_out_of_sight() {
+    let (mut h, _) = deck(3);
+    rect(&mut h);
+    let had = shapes(&h);
+    h.state_mut().run("view.sorter", json!({})).unwrap();
+    h.run_steps(2);
+    assert_eq!(h.state().ui.view, ViewMode::Sorter);
+    delete(&mut h);
+    assert_eq!(count(&h), 2);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!((count(&h), shapes(&h)), (3, had), "the object is still there");
+}
+
+/// The alt text box of the format pane had the same fault.
+#[test]
+fn alt_text_is_kept_while_it_is_typed() {
+    use egui_kittest::kittest::Queryable as _;
+    let (mut h, _) = deck(1);
+    rect(&mut h);
+    h.state_mut().ui.pane = Some("format".into());
+    h.state_mut().ui.format_tab = "size".into();
+    h.run_steps(2);
+    h.get_by(|n| n.role() == egui::accesskit::Role::MultilineTextInput && n.placeholder() == Some("Alt text")).focus();
+    h.run_steps(2);
+    let before = steps(&h);
+    letters(&mut h, "Sun");
+    assert_eq!(h.state().session.active().unwrap().selected_shapes()[0].descr, "Sun");
+    assert_eq!(steps(&h), before + 1);
+}

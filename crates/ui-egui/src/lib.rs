@@ -531,4 +531,7 @@ mod inbox_tests;
 mod host_save_tests;
 
 #[cfg(test)]
+mod notes_saved_tests;
+
+#[cfg(test)]
 mod tests;
