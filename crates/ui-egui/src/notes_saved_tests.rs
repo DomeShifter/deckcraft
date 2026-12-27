@@ -818,3 +818,103 @@ fn whole_lines_come_and_go_in_the_outline() {
     let deeper = set("one\n\t\t\tthree");
     assert_eq!((deeper[1].level, deeper[1].text().as_str(), &deeper[1].props), (3, "three", &before[2].props));
 }
+
+/// "Agenda " and a bold date the file keeps as a field.
+fn dated() -> deckcraft_model::text::TextBody {
+    use deckcraft_model::text::{Paragraph, Run, RunKind, TextBody};
+    let date = Run { text: "March 3, 2025".into(), props: bold(), kind: RunKind::Field { field: "datetime".into() } };
+    TextBody { paragraphs: vec![Paragraph { runs: vec![Run::new("Agenda "), date], ..Default::default() }], ..Default::default() }
+}
+
+/// Types in the box that has the keyboard and reads [`dated`]: another day, then all up to the day
+/// taken out. `now` reads the presentation.
+fn change_the_date(h: &mut Harness, now: impl Fn(&Harness) -> deckcraft_model::text::TextBody) {
+    use deckcraft_model::text::Run;
+    key(h, Key::Home, Modifiers::NONE, false);
+    for _ in 0.."Agenda March 3".len() {
+        key(h, Key::ArrowRight, Modifiers::NONE, false);
+    }
+    key(h, Key::Backspace, Modifiers::NONE, false);
+    assert_eq!(now(h).text(), "Agenda March , 2025");
+    letters(h, "4");
+    assert_eq!(now(h).paragraphs[0].runs, [Run::new("Agenda "), Run::with("March 4, 2025", bold())]);
+}
+
+fn cut_into_the_date(h: &mut Harness, now: impl Fn(&Harness) -> deckcraft_model::text::TextBody) {
+    use deckcraft_model::text::Run;
+    key(h, Key::Home, Modifiers::NONE, false);
+    for _ in 0.."Agenda March ".len() {
+        key(h, Key::ArrowRight, Modifiers::SHIFT, false);
+    }
+    key(h, Key::Delete, Modifiers::NONE, false);
+    assert_eq!(now(h).paragraphs[0].runs, [Run::with("3, 2025", bold())]);
+}
+
+/// A date, slide number or equation reads as letters in the outline and in the notes: what is typed
+/// in it is what the presentation gets.
+#[test]
+fn a_letter_replaced_inside_a_date_in_the_outline() {
+    let mut h = outline_of(deckcraft_model::text::TextBody::from_text("Other"), dated());
+    into_field(&mut h, "Agenda March 3, 2025");
+    change_the_date(&mut h, |h| bodies(h)[1].clone());
+}
+
+#[test]
+fn a_selection_that_ends_inside_a_date_in_the_outline() {
+    let mut h = outline_of(deckcraft_model::text::TextBody::from_text("Other"), dated());
+    into_field(&mut h, "Agenda March 3, 2025");
+    cut_into_the_date(&mut h, |h| bodies(h)[1].clone());
+}
+
+fn dated_notes() -> Harness {
+    let (mut h, _) = deck(1);
+    h.state_mut().run("slide.notes", json!({"index": 0, "body": dated()})).unwrap();
+    h.run_steps(2);
+    write(&mut h);
+    h
+}
+
+fn first_notes(h: &Harness) -> deckcraft_model::text::TextBody {
+    h.state().session.active().unwrap().doc.slides[0].notes.clone()
+}
+
+#[test]
+fn a_letter_replaced_inside_a_date_in_the_notes() {
+    change_the_date(&mut dated_notes(), first_notes);
+}
+
+#[test]
+fn a_selection_that_ends_inside_a_date_in_the_notes() {
+    cut_into_the_date(&mut dated_notes(), first_notes);
+}
+
+/// The Alt Text window shows the first picked object's words: they go to that one. The mark
+/// "decorative" goes to all, in the same undo step, and takes no words away.
+#[test]
+fn the_alt_text_window_leaves_the_other_objects_words() {
+    use egui_kittest::kittest::Queryable as _;
+    let (mut h, _) = deck(1);
+    rect(&mut h);
+    rect(&mut h);
+    let ids: Vec<u32> = h.state().session.active().unwrap().shapes().iter().rev().take(2).map(|x| x.id.0).collect();
+    for (id, words) in ids.iter().zip(["Sun", "Moon"]) {
+        h.state_mut().run("shape.altText", json!({"ids": [id], "text": words})).unwrap();
+    }
+    h.state_mut().run("edit.select", json!({"ids": ids})).unwrap();
+    let now = |h: &Harness| -> Vec<(String, bool)> {
+        h.state().session.active().unwrap().shapes().iter().rev().take(2).map(|x| (x.descr.clone(), x.decorative)).collect()
+    };
+    for decorative in [false, true] {
+        h.state_mut().run("app.dialog", json!({"id": "altText"})).unwrap();
+        h.run_steps(3);
+        if decorative {
+            h.get_by_label("Mark as decorative").click();
+            h.run_steps(2);
+        }
+        let before = steps(&h);
+        h.get_by_label("OK").click();
+        h.run_steps(3);
+        assert_eq!(now(&h), [("Sun".to_string(), decorative), ("Moon".to_string(), decorative)]);
+        assert!(steps(&h) <= before + 1, "one undo step");
+    }
+}

@@ -890,6 +890,31 @@ mod tests {
         assert_eq!(b.paragraphs[0].runs[0].props.bold, Some(true));
     }
 
+    /// A field or an equation cannot hold other words: one that is typed in becomes plain text, with
+    /// its look; one that is only typed beside, or not touched, stays.
+    #[test]
+    fn replace_text_inside_a_field() {
+        let field = Run { text: "March 3".into(), props: Default::default(), kind: RunKind::Field { field: "datetime".into() } };
+        let math = Run { text: "a+b".into(), props: Default::default(), kind: RunKind::Math { omml: "<m/>".into() } };
+        let runs = vec![Run::new("On "), field.clone(), Run::new(": "), math.clone()];
+        let before = TextBody { paragraphs: vec![Paragraph { runs, ..Default::default() }], ..Default::default() };
+        for (typed, field_stays, math_stays) in [
+            ("On March 4: a+b", false, true),
+            ("On Mrch 3: a+b", false, true),
+            ("On ch 3: a+b", false, true),
+            ("On Mar+b", false, false),
+            ("On March 3: a-b", true, false),
+            ("On March 3!: a+b", true, true),
+            ("On the March 3: a+b", true, true),
+            ("On : a+b", false, true),
+        ] {
+            let mut b = before.clone();
+            replace_text(&mut b, typed);
+            let has = |r: &Run| b.paragraphs[0].runs.contains(r);
+            assert_eq!((b.text().as_str(), has(&field), has(&math)), (typed, field_stays, math_stays));
+        }
+    }
+
     #[test]
     fn replace_text_keeps_formatting() {
         let before = notes();
