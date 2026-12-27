@@ -607,3 +607,182 @@ fn undo_in_the_alt_text_stays_with_its_slide() {
         assert!("Moon".starts_with(&now[1]), "the second slide's object reads {:?}", now[1]);
     }
 }
+
+/// The first slide's text boxes (the title too) as the presentation has them.
+fn bodies(h: &Harness) -> Vec<deckcraft_model::text::TextBody> {
+    h.state().session.active().unwrap().doc.slides[0]
+        .shapes
+        .iter()
+        .filter(|x| !x.ph_type().is_some_and(|k| k.is_footer_kind()))
+        .filter_map(|x| x.text.clone())
+        .filter(|b| !b.is_empty())
+        .collect()
+}
+
+/// The outline of one slide with one title and one text box, made of these.
+fn outline_of(title: deckcraft_model::text::TextBody, text: deckcraft_model::text::TextBody) -> Harness {
+    let (mut h, _) = deck(1);
+    h.state_mut().run("insert.textBox", json!({"rect": [100, 300, 600, 60], "text": "text"})).unwrap();
+    h.state_mut().run("text.exit", json!({})).unwrap();
+    let st = h.state_mut().session.active_mut().unwrap();
+    let slide = std::sync::Arc::make_mut(&mut std::sync::Arc::make_mut(&mut st.doc).slides[0]);
+    slide.shapes.iter_mut().find(|x| x.ph_type().is_some_and(|k| k.is_title())).unwrap().text = Some(title);
+    slide.shapes.iter_mut().find(|x| x.text.as_ref().is_some_and(|b| b.text() == "text")).unwrap().text = Some(text);
+    h.state_mut().run("view.outline", json!({})).unwrap();
+    h.run_steps(2);
+    h
+}
+
+fn into_field(h: &mut Harness, words: &str) {
+    use egui_kittest::kittest::Queryable as _;
+    h.get_by(|n| {
+        matches!(n.role(), egui::accesskit::Role::TextInput | egui::accesskit::Role::MultilineTextInput) && n.value().as_deref() == Some(words)
+    })
+    .focus();
+    h.run_steps(2);
+}
+
+fn bold() -> deckcraft_model::text::RunProps {
+    deckcraft_model::text::RunProps { bold: Some(true), ..Default::default() }
+}
+
+/// "Price now lower" with "now" bold and "lower" a link.
+fn dressed() -> deckcraft_model::text::TextBody {
+    use deckcraft_model::text::{Action, Hyperlink, Paragraph, Run, RunProps, TextBody};
+    let link = Hyperlink {
+        action: Action::Url { url: "https://example.org".into() },
+        tooltip: String::new(),
+        highlight_click: false,
+        sound: None,
+        stop_sound: false,
+        zoom_return: None,
+    };
+    let runs =
+        vec![Run::new("Price "), Run::with("now", bold()), Run::new(" "), Run::with("lower", RunProps { link: Some(link), ..Default::default() })];
+    TextBody { paragraphs: vec![Paragraph { runs, ..Default::default() }], ..Default::default() }
+}
+
+/// A letter typed in the outline and taken back leaves everything as it was: a bold word, a link.
+#[test]
+fn a_letter_taken_back_in_the_outline_leaves_the_looks() {
+    use deckcraft_model::text::TextBody;
+    for in_title in [false, true] {
+        let mut h = if in_title { outline_of(dressed(), TextBody::from_text("Other")) } else { outline_of(TextBody::from_text("Other"), dressed()) };
+        let before = bodies(&h);
+        into_field(&mut h, "Price now lower");
+        key(&mut h, Key::Home, Modifiers::NONE, false);
+        letters(&mut h, "x");
+        let typed = bodies(&h);
+        assert_eq!(typed[usize::from(!in_title)].text(), "xPrice now lower");
+        assert_eq!(
+            typed[usize::from(!in_title)].paragraphs[0].runs[1..],
+            before[usize::from(!in_title)].paragraphs[0].runs[1..],
+            "in title: {in_title}"
+        );
+        key(&mut h, Key::Backspace, Modifiers::NONE, false);
+        h.run_steps(2);
+        assert_eq!(bodies(&h), before, "in title: {in_title}");
+    }
+}
+
+/// The outline shows a title's line break as a space: typing beside it keeps the break.
+#[test]
+fn a_title_of_two_lines_stays_so_when_typed_in_the_outline() {
+    use deckcraft_model::text::{Paragraph, Run, RunKind, TextBody};
+    let line = Run { text: String::new(), kind: RunKind::Break, props: Default::default() };
+    let runs = vec![Run::new("Two"), line, Run::with("lines", bold())];
+    let title = TextBody { paragraphs: vec![Paragraph { runs, ..Default::default() }], ..Default::default() };
+    let mut h = outline_of(title, TextBody::from_text("Other"));
+    into_field(&mut h, "Two lines");
+    for (press, reads) in [(Key::Home, "xTwo\u{b}lines"), (Key::End, "xTwo\u{b}linesx")] {
+        key(&mut h, press, Modifiers::NONE, false);
+        letters(&mut h, "x");
+        assert_eq!(bodies(&h)[0].text(), reads);
+    }
+    assert_eq!(bodies(&h)[0].paragraphs[0].runs.last().unwrap().props, bold());
+}
+
+/// Two lines joined and split again: the lines below keep their bullets, levels and looks.
+#[test]
+fn lines_joined_and_split_in_the_outline_leave_those_below() {
+    use deckcraft_model::text::{Bullet, ParaProps, Paragraph, Run, TextBody};
+    let line = |words: &str, level: u8, bullet: &str| Paragraph {
+        level,
+        props: ParaProps { bullet: Some(Bullet::Char { char: bullet.into() }), ..Default::default() },
+        runs: vec![Run::with(words, bold())],
+        ..Default::default()
+    };
+    let text =
+        TextBody { paragraphs: vec![line("one", 0, "a"), line("two", 0, "a"), line("three", 1, "c"), line("four", 2, "d")], ..Default::default() };
+    let mut h = outline_of(TextBody::from_text("Other"), text);
+    let before = bodies(&h);
+    into_field(&mut h, "one\ntwo\n\tthree\n\t\tfour");
+    for _ in 0..4 {
+        key(&mut h, Key::ArrowUp, Modifiers::NONE, false);
+    }
+    key(&mut h, Key::End, Modifiers::NONE, false);
+    key(&mut h, Key::Delete, Modifiers::NONE, false);
+    let joined = bodies(&h);
+    assert_eq!(joined[1].text(), "onetwo\nthree\nfour");
+    assert_eq!(joined[1].paragraphs[1..], before[1].paragraphs[2..], "joined");
+    key(&mut h, Key::Enter, Modifiers::NONE, false);
+    h.run_steps(2);
+    let seen = |b: &TextBody| b.paragraphs.iter().map(|p| (p.level, p.props.clone(), p.runs.clone())).collect::<Vec<_>>();
+    assert_eq!(seen(&bodies(&h)[1]), seen(&before[1]), "split again");
+}
+
+/// The wheel over the slide shows another slide while somebody types in the outline: the words
+/// still go to their own slide, which is shown again.
+#[test]
+fn the_outline_types_on_its_own_slide_after_the_wheel() {
+    let mut h = two_slides_from_a_file();
+    h.state_mut().run("view.outline", json!({})).unwrap();
+    h.run_steps(2);
+    into_field(&mut h, "One");
+    key(&mut h, Key::End, Modifiers::NONE, false);
+    letters(&mut h, "x");
+    let over = h.state().slide_rect.unwrap().center();
+    h.event(Event::PointerMoved(over));
+    h.run_steps(1);
+    h.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: vec2(0.0, -3.0),
+        modifiers: Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    h.run_steps(10);
+    assert_eq!(h.state().session.active().unwrap().selection.slide, 1, "the wheel shows the second slide");
+    letters(&mut h, "y");
+    assert_eq!(titles(&h), ["Onexy", "Two"]);
+    assert_eq!(h.state().session.active().unwrap().selection.slide, 0, "what is typed is in sight");
+}
+
+/// The box shows the first picked object's words, so they go to that one, not to all.
+#[test]
+fn alt_text_goes_to_the_object_it_is_shown_for() {
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+    let (mut h, _) = deck(1);
+    rect(&mut h);
+    rect(&mut h);
+    let ids: Vec<u32> = h.state().session.active().unwrap().shapes().iter().rev().take(2).map(|x| x.id.0).collect();
+    for (id, words) in ids.iter().zip(["Sun", "Moon"]) {
+        h.state_mut().run("shape.altText", json!({"ids": [id], "text": words})).unwrap();
+    }
+    h.state_mut().ui.pane = Some("format".into());
+    h.state_mut().ui.format_tab = "size".into();
+    h.state_mut().run("edit.select", json!({"ids": ids})).unwrap();
+    h.run_steps(2);
+    let shown =
+        h.get_by(|n| n.role() == egui::accesskit::Role::MultilineTextInput && ["Sun", "Moon"].contains(&n.value().unwrap_or_default().as_str()));
+    let words = shown.accesskit_node().value().unwrap();
+    shown.focus();
+    h.run_steps(2);
+    key(&mut h, Key::End, Modifiers::NONE, false);
+    letters(&mut h, "x");
+    let mut now: Vec<String> = h.state().session.active().unwrap().shapes().iter().rev().take(2).map(|x| x.descr.clone()).collect();
+    let mut want: Vec<String> = ["Sun", "Moon"].map(|w| if w == words { format!("{w}x") } else { w.to_string() }).into();
+    now.sort();
+    want.sort();
+    assert_eq!(now, want);
+}
