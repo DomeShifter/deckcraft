@@ -12,7 +12,7 @@ use super::{
 };
 use deckcraft_model::text::TextBody;
 
-fn deck(n: usize) -> Presentation {
+pub(super) fn deck(n: usize) -> Presentation {
     let mut p = deckcraft_model::defaults::new_presentation(None);
     let layout = p.slides[0].layout;
     while p.slides.len() < n {
@@ -29,7 +29,7 @@ fn deck(n: usize) -> Presentation {
     p
 }
 
-fn opts(layout: PageLayout) -> PdfOptions {
+pub(super) fn opts(layout: PageLayout) -> PdfOptions {
     PdfOptions { layout, dpi: 48.0, ..Default::default() }
 }
 
@@ -295,7 +295,7 @@ fn supported_unicode_is_shaped_and_recovered_from_the_page_text_layer() {
 
 /// The text of page `index`, read the way a PDF reader does: the content stream's text-showing
 /// operators decoded through the page font's ToUnicode map.
-fn page_text(bytes: &[u8], index: usize) -> String {
+pub(super) fn page_text(bytes: &[u8], index: usize) -> String {
     use hayro_syntax::content::ops::TypedInstruction;
     use hayro_syntax::object::{Dict, Object, Stream};
 
