@@ -450,7 +450,14 @@ fn looks(h: &Harness) -> Vec<(String, Option<bool>, Option<f64>)> {
         let r = b.paragraphs.first().and_then(|p| p.runs.first().map(|r| &r.props).or(Some(&p.end_props))).cloned().unwrap_or_default();
         (b.text(), r.bold, r.size)
     };
-    slide.shapes.iter().filter(|x| !x.ph_type().is_some_and(|k| k.is_footer_kind())).filter_map(|x| x.text.as_ref()).map(of).filter(|x| !x.0.is_empty()).collect()
+    slide
+        .shapes
+        .iter()
+        .filter(|x| !x.ph_type().is_some_and(|k| k.is_footer_kind()))
+        .filter_map(|x| x.text.as_ref())
+        .map(of)
+        .filter(|x| !x.0.is_empty())
+        .collect()
 }
 
 /// Into the outline field that reads `words`: pick it all, delete it.

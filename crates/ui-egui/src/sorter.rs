@@ -505,14 +505,20 @@ fn outline_write(
 /// One slide in the outline: number, title editor, then its other text.
 fn outline_slide(app: &mut SlideApp, ui: &mut Ui, t: &Tokens, i: usize, s: &deckcraft_model::Slide, cur: usize) {
     let title_shape = s.shapes.iter().find(|x| x.ph_type().is_some_and(|k| k.is_title())).map(|x| x.id.0);
+    let uid = app.session.active().map(|st| st.uid);
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(format!("{}", i + 1)).color(t.text_dim));
         let (r, _) = ui.allocate_exact_size(vec2(14.0, 10.0), Sense::hover());
         ui.painter().rect_stroke(r, CornerRadius::same(1), Stroke::new(1.0, if i == cur { t.accent } else { t.text_dim }), egui::StrokeKind::Inside);
-        let id = egui::Id::unique(("ol-title", s.id.0));
+        let id = egui::Id::unique(("ol-title", uid, s.id.0));
         let mut v = crate::widgets::text_draft(ui.data(|d| d.get_temp(id)), &s.title());
         let resp = ui.add(
-            egui::TextEdit::singleline(&mut v).hint_text("Slide title").font(theme::bold(14.0)).frame(egui::Frame::NONE).desired_width(f32::INFINITY),
+            egui::TextEdit::singleline(&mut v)
+                .id(id.with("edit"))
+                .hint_text("Slide title")
+                .font(theme::bold(14.0))
+                .frame(egui::Frame::NONE)
+                .desired_width(f32::INFINITY),
         );
         if resp.gained_focus() {
             let _ = app.run("slide.go", json!({"index": i}));
@@ -522,15 +528,18 @@ fn outline_slide(app: &mut SlideApp, ui: &mut Ui, t: &Tokens, i: usize, s: &deck
     // Footer, date and slide-number placeholders are not outline text, as in PowerPoint.
     for sh in s.shapes.iter().filter(|x| !x.ph_type().is_some_and(|k| k.is_title() || k.is_footer_kind())) {
         let Some(tb) = &sh.text else { continue };
-        if tb.is_empty() {
+        // An empty box has no line here, but one that is emptied stays while it has the keyboard: the
+        // next words are its words, not those of the box below it.
+        let id = egui::Id::unique(("ol-body", uid, s.id.0, sh.id.0));
+        let edit_id = id.with("edit");
+        if tb.is_empty() && !ui.memory(|m| m.has_focus(edit_id)) {
             continue;
         }
-        let id = egui::Id::unique(("ol-body", s.id.0, sh.id.0));
         let mut v = crate::widgets::text_draft(ui.data(|d| d.get_temp(id)), &outline_text(tb));
         ui.horizontal(|ui| {
             ui.add_space(36.0);
-            let resp = ui
-                .add(egui::TextEdit::multiline(&mut v).hint_text("Slide text").frame(egui::Frame::NONE).desired_width(f32::INFINITY).desired_rows(1));
+            let field = egui::TextEdit::multiline(&mut v).id(edit_id).hint_text("Slide text").frame(egui::Frame::NONE);
+            let resp = ui.add(field.desired_width(f32::INFINITY).desired_rows(1));
             if resp.gained_focus() {
                 let _ = app.run("slide.go", json!({"index": i}));
             }

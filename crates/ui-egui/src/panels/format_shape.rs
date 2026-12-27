@@ -245,7 +245,9 @@ fn size_tab(app: &mut SlideApp, ui: &mut Ui, sh: &deckcraft_model::Shape, x: dec
     ui.add_space(6.0);
     ui.label(egui::RichText::new("Alt Text").font(theme::bold(13.0)));
     let mut alt = sh.descr.clone();
-    if ui.add(egui::TextEdit::multiline(&mut alt).hint_text("Alt text").desired_rows(3).desired_width(f32::INFINITY)).changed() {
+    // A box of its own for each object: its undo never brings back another one's words.
+    let edit_id = egui::Id::unique(("alt-edit", uid, sh.id.0));
+    if ui.add(egui::TextEdit::multiline(&mut alt).id(edit_id).hint_text("Alt text").desired_rows(3).desired_width(f32::INFINITY)).changed() {
         // Kept with every letter, like the speaker notes: nothing that saves or leaves misses it.
         let paused = app.typing_paused(ui.ctx());
         if let Err(e) = app.session.execute_typed("shape.altText", &json!({"text": alt}), u64::from(sh.id.0), paused) {
