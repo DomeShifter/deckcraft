@@ -38,6 +38,7 @@ impl Default for ParaState {
     }
 }
 
+#[derive(Clone)]
 pub struct RenderOpts<'a> {
     /// Pixels per point.
     pub scale: f64,

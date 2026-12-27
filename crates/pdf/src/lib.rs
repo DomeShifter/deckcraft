@@ -6,7 +6,8 @@
 //! Hyperlinks and shape actions become link annotations, slide titles become bookmarks.
 //!
 //! Layouts: one slide per page, notes pages (slide above its speaker notes) and handouts (1, 2, 3,
-//! 4, 6 or 9 slides per page).
+//! 4, 6 or 9 slides per page). [`pages`] lists the pages an export makes; the PDF is written from
+//! that list and [`page_image`] draws a page of it for a preview.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
@@ -15,7 +16,6 @@ use std::collections::HashMap;
 
 use craft_pdf::write::{self, Metadata, Writer, backend as krilla};
 
-use deckcraft_fonts::FontDb;
 use deckcraft_model::Presentation;
 use deckcraft_model::text::{Action as ClickAction, safe_url};
 use deckcraft_render::{PlacedText, RenderOpts};
@@ -29,9 +29,12 @@ use krilla::outline::{Outline, OutlineNode};
 use krilla::page::PageSettings;
 use krilla::paint::Fill;
 use krilla::surface::Surface;
-use krilla::text::{Font, GlyphId, KrillaGlyph, TextDirection};
+use krilla::text::{Font, GlyphId, KrillaGlyph};
 use kurbo::{Affine, Rect};
 use serde::{Deserialize, Serialize};
+
+mod pages;
+pub use pages::{Page, page_image, pages};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PdfError {
@@ -75,6 +78,8 @@ pub struct PdfOptions {
     pub text_layer: bool,
     /// Thin frame around each slide (notes/handouts).
     pub frame_slides: bool,
+    /// Header, date, footer and page number of notes pages and handouts.
+    pub header_footer: bool,
     /// Document title (defaults to the presentation title).
     pub title: Option<String>,
     /// Handout/notes page size in points (default US Letter portrait; see [`paper_size`]).
@@ -90,6 +95,7 @@ impl Default for PdfOptions {
             include_hidden: false,
             text_layer: true,
             frame_slides: true,
+            header_footer: true,
             title: None,
             paper: (612.0, 792.0),
         }
@@ -131,24 +137,10 @@ pub fn export(pres: &Presentation, opts: &PdfOptions) -> Result<Vec<u8>> {
     write::guard(|| export_inner(pres, opts))
 }
 
-fn plan_pages(pres: &Presentation, opts: &PdfOptions, slides: &[usize], sw: f64, sh: f64) -> Vec<Vec<(usize, Rect)>> {
-    match opts.layout {
-        PageLayout::Slides => slides.iter().map(|&i| vec![(i, Rect::new(0.0, 0.0, sw, sh))]).collect(),
-        PageLayout::Notes => {
-            let b = notes_frames(pres, opts.paper).0;
-            slides.iter().map(|&i| vec![(i, b)]).collect()
-        }
-        PageLayout::Handouts { per_page } => {
-            let boxes = handout_boxes(per_page, opts.paper, sw / sh);
-            slides.chunks(boxes.len()).map(|c| c.iter().zip(&boxes).map(|(i, b)| (*i, *b)).collect()).collect()
-        }
-    }
-}
-
-fn build_outline(pres: &Presentation, pages: &[Vec<(usize, Rect)>]) -> Outline {
+fn build_outline(pres: &Presentation, pages: &[Page]) -> Outline {
     let mut outline = Outline::new();
-    for (p, v) in pages.iter().enumerate() {
-        for (i, _) in v {
+    for (p, page) in pages.iter().enumerate() {
+        for (i, _) in &page.slides {
             let t = pres.slides[*i].title();
             let t = t.lines().next().unwrap_or("").trim().to_string();
             let label = if t.is_empty() { format!("Slide {}", i + 1) } else { format!("{}. {t}", i + 1) };
@@ -159,13 +151,7 @@ fn build_outline(pres: &Presentation, pages: &[Vec<(usize, Rect)>]) -> Outline {
 }
 
 fn export_inner(pres: &Presentation, opts: &PdfOptions) -> Result<Vec<u8>> {
-    let slides: Vec<usize> = match &opts.slides {
-        Some(v) => v.iter().copied().filter(|i| *i < pres.slides.len()).collect(),
-        None => (0..pres.slides.len()).filter(|i| opts.include_hidden || !pres.slides[*i].hidden).collect(),
-    };
-    if slides.is_empty() {
-        return Err(PdfError::NoPages);
-    }
+    let pages = pages(pres, opts)?;
     let title = opts.title.clone().unwrap_or_else(|| pres.props.title.clone());
     let metadata = Metadata {
         creator: "DeckCraft".into(),
@@ -177,45 +163,29 @@ fn export_inner(pres: &Presentation, opts: &PdfOptions) -> Result<Vec<u8>> {
     let mut writer = Writer::new(Default::default(), metadata);
     let pdf = writer.document_mut();
 
-    let (sw, sh) = (pres.slide_size.width.max(1.0), pres.slide_size.height.max(1.0));
     let mut ex = Exporter { pres, opts, fonts: HashMap::new(), backdrops: Backdrops::default() };
-    // Page plan: per page, the slides on it with their boxes (page points).
-    let pages = plan_pages(pres, opts, &slides, sw, sh);
     // Bookmarks and slide → page lookup for internal links.
-    let page_of: HashMap<usize, usize> = pages.iter().enumerate().flat_map(|(p, v)| v.iter().map(move |(i, _)| (*i, p))).collect();
+    let page_of: HashMap<usize, usize> = pages.iter().enumerate().flat_map(|(p, v)| v.slides.iter().map(move |(i, _)| (*i, p))).collect();
     pdf.set_outline(build_outline(pres, &pages));
 
     for v in &pages {
-        let (pw, ph) = match opts.layout {
-            PageLayout::Slides => (sw, sh),
-            _ => opts.paper,
-        };
-        let size = Size::from_wh(pw as f32, ph as f32).ok_or(PdfError::NoPages)?;
+        let size = Size::from_wh(v.size.0 as f32, v.size.1 as f32).ok_or(PdfError::NoPages)?;
         let mut page = pdf.start_page_with(PageSettings::new(size));
         let mut annots = Vec::new();
         {
             let mut s = page.surface();
-            for (i, b) in v {
+            for (i, b) in &v.slides {
                 ex.slide(&mut s, *i, *b)?;
+                if v.framed {
+                    stroke(&mut s, &kurbo::Shape::to_path(b, 0.1), pages::FRAME);
+                }
                 annots.extend(ex.links(*i, *b, &page_of));
             }
-            match opts.layout {
-                PageLayout::Notes => {
-                    if let Some((i, _)) = v.first() {
-                        let notes = pres.slides[*i].notes_text();
-                        ex.paragraphs(&mut s, &notes, notes_frames(pres, opts.paper).1, 12.0)?;
-                    }
-                    ex.page_texts(&mut s, pres.notes_master.as_deref(), pw, ph, v.first().map(|x| x.0 + 1).unwrap_or(1))?;
-                }
-                PageLayout::Handouts { per_page } => {
-                    if per_page == 3 {
-                        for (_, b) in v {
-                            ex.note_lines(&mut s, Rect::new(b.x1 + 24.0, b.y0, pw - 54.0, b.y1));
-                        }
-                    }
-                    ex.page_texts(&mut s, pres.handout_master.as_deref(), pw, ph, page_of.get(&v[0].0).map(|p| p + 1).unwrap_or(1))?;
-                }
-                PageLayout::Slides => {}
+            for (a, b) in &v.rules {
+                stroke(&mut s, &kurbo::Shape::to_path(&kurbo::Line::new(*a, *b), 0.1), pages::RULE);
+            }
+            for t in &v.texts {
+                ex.text_layer(&mut s, t, Affine::IDENTITY, true)?;
             }
             s.finish();
         }
@@ -548,19 +518,6 @@ impl Exporter<'_> {
             }
             s.pop();
         }
-        if self.opts.frame_slides && self.opts.layout != PageLayout::Slides {
-            let p = kurbo::Shape::to_path(&b, 0.1);
-            if let Some(path) = to_path(&p) {
-                s.set_fill(None);
-                s.set_stroke(Some(krilla::paint::Stroke {
-                    paint: krilla::color::rgb::Color::new(0x80, 0x80, 0x80).into(),
-                    width: 0.5,
-                    ..Default::default()
-                }));
-                s.draw_path(&path);
-                s.set_stroke(None);
-            }
-        }
         if self.opts.text_layer {
             let view = Affine::translate((b.x0, b.y0)) * Affine::scale(k);
             for pt in deckcraft_render::place_slide_with(pres, i, &ropts).texts {
@@ -648,103 +605,18 @@ impl Exporter<'_> {
         }
         out
     }
+}
 
-    fn ui_font(&mut self) -> Result<(Font, std::sync::Arc<deckcraft_fonts::FontFace>)> {
-        let face = FontDb::global().face(deckcraft_fonts::DEFAULT_FAMILY, "Regular");
-        let f = self.font(&face)?;
-        Ok((f, face))
-    }
-
-    /// Wrapped plain text (notes).
-    fn paragraphs(&mut self, s: &mut Surface, text: &str, area: Rect, size: f64) -> Result<()> {
-        let (font, face) = self.ui_font()?;
-        let k = size / face.upem.max(1.0);
-        let width = |w: &str| w.chars().map(|c| face.advance(face.glyph_for(c)) * k).sum::<f64>();
-        let lh = size * 1.3;
-        let mut y = area.y0 + size;
-        s.set_fill(Some(grey(0x20, 1.0)));
-        let space = width(" ");
-        'outer: for para in text.split('\n') {
-            // The line's width is kept as words are added, not measured again for each word.
-            let mut line = String::new();
-            let mut line_w = 0.0;
-            for word in para.split(' ') {
-                let word_w = width(word);
-                let cand_w = if line.is_empty() { word_w } else { line_w + space + word_w };
-                if cand_w > area.width() && !line.is_empty() {
-                    if y > area.y1 {
-                        break 'outer;
-                    }
-                    s.draw_text(Point::from_xy(area.x0 as f32, y as f32), font.clone(), size as f32, &line, false, TextDirection::Auto);
-                    y += lh;
-                    line = word.to_string();
-                    line_w = word_w;
-                } else {
-                    if !line.is_empty() {
-                        line.push(' ');
-                    }
-                    line.push_str(word);
-                    line_w = cand_w;
-                }
-            }
-            if y > area.y1 {
-                break;
-            }
-            if !line.is_empty() {
-                s.draw_text(Point::from_xy(area.x0 as f32, y as f32), font.clone(), size as f32, &line, false, TextDirection::Auto);
-            }
-            y += lh;
-        }
-        s.set_fill(None);
-        Ok(())
-    }
-
-    /// Ruled lines for handwritten notes (3-per-page handouts).
-    fn note_lines(&self, s: &mut Surface, r: Rect) {
-        // Counted, not stepped: at huge coordinates adding 22 leaves y unchanged, and a huge page
-        // would want millions of rules.
-        let first = r.y0 + 18.0;
-        let count = ((r.y1 - first) / 22.0).floor() + 1.0;
-        if count.is_nan() || count < 1.0 {
-            return;
-        }
-        s.set_stroke(Some(krilla::paint::Stroke {
-            paint: krilla::color::rgb::Color::new(0xB0, 0xB0, 0xB0).into(),
-            width: 0.5,
-            ..Default::default()
-        }));
-        for i in 0..(count.min(MAX_NOTE_LINES as f64) as usize) {
-            let y = first + 22.0 * i as f64;
-            let mut p = kurbo::BezPath::new();
-            p.move_to((r.x0, y));
-            p.line_to((r.x1, y));
-            if let Some(path) = to_path(&p) {
-                s.draw_path(&path);
-            }
-        }
-        s.set_stroke(None);
-    }
-
-    /// A notes or handout page's header, date, footer and page number from its master; just the
-    /// page number when the deck has no such master.
-    fn page_texts(&mut self, s: &mut Surface, master: Option<&deckcraft_model::Master>, pw: f64, ph: f64, n: usize) -> Result<()> {
-        let Some(m) = master else { return self.footer(s, pw, ph, n) };
-        // Laid out by the text engine in the placeholders, scaled from the notes size to the page:
-        // wrapping, alignment and mixed formatting as the master has them.
-        let pres = self.pres;
-        let view = Affine::scale_non_uniform(pw / pres.notes_size.width.max(1.0), ph / pres.notes_size.height.max(1.0));
-        for pt in deckcraft_render::place_master_texts(pres, m, n) {
-            self.text_layer(s, &pt, view, true)?;
-        }
-        Ok(())
-    }
-    fn footer(&mut self, s: &mut Surface, pw: f64, ph: f64, n: usize) -> Result<()> {
-        let (font, _) = self.ui_font()?;
-        s.set_fill(Some(grey(0x60, 1.0)));
-        s.draw_text(Point::from_xy((pw - 72.0) as f32, (ph - 30.0) as f32), font, 9.0, &n.to_string(), false, TextDirection::Auto);
-        s.set_fill(None);
-        Ok(())
-    }
+fn stroke(s: &mut Surface, path: &kurbo::BezPath, (c, width): (deckcraft_model::Rgba, f64)) {
+    let Some(path) = to_path(path) else { return };
+    s.set_fill(None);
+    s.set_stroke(Some(krilla::paint::Stroke {
+        paint: krilla::color::rgb::Color::new(c.r, c.g, c.b).into(),
+        width: width as f32,
+        ..Default::default()
+    }));
+    s.draw_path(&path);
+    s.set_stroke(None);
 }
 
 /// Byte range in `text` (the run's characters `chars`) of each of `n` glyphs, for the ToUnicode map.
