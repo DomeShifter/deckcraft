@@ -298,10 +298,7 @@ fn a_host_draws_its_own_rows_about_a_word() {
     deckcraft_engine::spell::install("xx-HR", deckcraft_engine::spell::Dictionary::parse(b"SET UTF-8\n", dic.as_bytes()));
     let mut app = SlideApp::new(Session::with_new(), Services::default());
     app.session.execute("slide.layout", &json!({"layout": "blank"})).ok();
-    let id = app
-        .session
-        .execute("shape.insert", &json!({"preset": "rect", "rect": [80, 120, 700, 160], "text": "plan wrok"}))
-        .unwrap()["id"]
+    let id = app.session.execute("shape.insert", &json!({"preset": "rect", "rect": [80, 120, 700, 160], "text": "plan wrok"})).unwrap()["id"]
         .as_u64()
         .unwrap();
     app.session.execute("format.size", &json!({"size": 40})).unwrap();
@@ -331,6 +328,11 @@ fn a_host_draws_its_own_rows_about_a_word() {
     let hit = |w: &str| Some((w.to_string(), "xx-HR".to_string(), false));
     assert_eq!(word(at(1)), hit("plan"));
     assert_eq!(word(at(7)), hit("wrok"));
+    // A word that is ignored has no underline, and is no marked word for the menu either.
+    app.squiggles.settle(&st);
+    assert_eq!(app.squiggles.word_at(&st, at(7), 4.0).map(|w| w.word), Some("wrok".into()));
+    app.squiggles.ignore("wrok");
+    assert!(app.squiggles.word_at(&st, at(7), 4.0).is_none());
     let end = at(9);
     assert_eq!(word(deckcraft_geom::Point::new(end.x + 40.0, end.y)), None, "beside the text");
     assert_eq!(word(deckcraft_geom::Point::new(end.x - 5.0, end.y + 60.0)), None, "below it");

@@ -481,7 +481,7 @@ impl Squiggles {
             p.x >= x0 - tol && p.x <= x1 + tol && p.y <= a.y.max(b.y) + tol && p.y >= a.y.min(b.y) - 24.0
         })?;
         let _ = end;
-        menu_word(&paragraph_of(st, tag)?, &default_lang(st), tag, start)
+        menu_word(&paragraph_of(st, tag)?, &default_lang(st), tag, start).filter(|w| !self.is_ignored(&w.word))
     }
 
     /// Wait (tests) until the slide's check for `st` is in.
