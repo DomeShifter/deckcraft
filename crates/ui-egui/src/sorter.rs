@@ -398,35 +398,17 @@ pub fn notes_page(app: &mut SlideApp, ui: &mut Ui) {
     ui.painter().rect_stroke(srect, CornerRadius::ZERO, Stroke::new(1.0, Color32::GRAY), egui::StrokeKind::Outside);
     let notes_rect = to_screen((notes_box.x0, notes_box.y0, notes_box.x1, notes_box.y1));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(notes_rect));
-    // A draft belongs to this document and to the notes it started from (#413): another document,
-    // a reorder or an undo that changes them drops it.
-    let id = egui::Id::unique(("notespage", st.uid, idx));
+    // The draft follows the shown slide's notes (#413): see `notes::follow`.
     let edit_id = egui::Id::unique(("notespage-edit", idx));
-    let focused = child.ctx().memory(|m| m.has_focus(edit_id));
-    let notes_of = |app: &SlideApp| app.session.active().and_then(|st| st.doc.slides.get(idx)).map(|s| s.notes.clone()).unwrap_or_default();
-    let notes = notes_of(app);
-    let stored: Option<(deckcraft_model::text::TextBody, crate::notes::Draft)> = child.data_mut(|d| d.get_temp(id));
-    let mut draft = stored.filter(|(base, _)| *base == notes).map(|(_, d)| d);
-    // Save an edited draft once the field has lost focus, before anything reloads it.
-    if !focused && let Some(d) = draft.as_mut().filter(|d| d.edited) {
-        d.edited = false;
-        let _ = app.run("slide.notes", json!({"body": d.body, "index": idx}));
+    if let Some(slide) = crate::notes::follow(app, child.ctx(), edit_id) {
+        let mut draft = app.notes_buf.2.clone();
+        let look = crate::notes::Look { size: 14.0, color: Some(Color32::from_gray(30)) };
+        let width = notes_rect.width();
+        crate::notes::editor(&mut child, &mut draft, &look, |e| {
+            e.id(edit_id).hint_text("Click to add text").desired_width(width).desired_rows(12).frame(egui::Frame::NONE)
+        });
+        crate::notes::write(app, child.ctx(), slide, draft);
     }
-    let notes = notes_of(app);
-    let mut draft = draft.filter(|d| focused || d.body == notes).unwrap_or_else(|| crate::notes::Draft::new(&notes));
-    let look = crate::notes::Look { size: 14.0, color: Some(Color32::from_gray(30)) };
-    let width = notes_rect.width();
-    let r = crate::notes::editor(&mut child, &mut draft, &look, |e| {
-        e.id(edit_id).hint_text("Click to add text").desired_width(width).desired_rows(12).frame(egui::Frame::NONE)
-    })
-    .response
-    .response;
-    if r.lost_focus() && draft.edited {
-        draft.edited = false;
-        let _ = app.run("slide.notes", json!({"body": draft.body, "index": idx}));
-    }
-    let base = notes_of(app);
-    child.data_mut(|d| d.insert_temp(id, (base, draft)));
     let nav = ui.input(|i| (i.key_pressed(egui::Key::PageDown), i.key_pressed(egui::Key::PageUp)));
     if nav.0 {
         let _ = app.run("slide.next", json!({}));
@@ -485,6 +467,41 @@ fn outline_estimate(s: &deckcraft_model::Slide) -> f32 {
     30.0 + lines as f32 * 19.0
 }
 
+/// A text box of the slide as the outline shows it: a tab for each level.
+fn outline_text(tb: &deckcraft_model::text::TextBody) -> String {
+    tb.paragraphs.iter().map(|p| format!("{}{}", "\t".repeat(p.level as usize), p.text())).collect::<Vec<_>>().join("\n")
+}
+
+/// What was typed in an outline field goes into the presentation at once; the draft is kept while the
+/// field has the keyboard.
+#[allow(clippy::too_many_arguments)]
+fn outline_write(
+    app: &mut SlideApp,
+    ui: &Ui,
+    id: egui::Id,
+    resp: &egui::Response,
+    shape: Option<u32>,
+    v: String,
+    text: impl Fn(&deckcraft_model::Slide, u32) -> Option<String>,
+    slide: deckcraft_model::SlideId,
+) {
+    let Some(shape) = shape else { return };
+    if resp.changed() {
+        let paused = app.typing_paused(ui.ctx());
+        if let Err(e) = app.session.execute_typed("text.set", &json!({"id": shape, "text": v}), u64::from(shape), paused) {
+            app.set_status(e.to_string());
+        }
+        ui.ctx().request_repaint();
+    }
+    let now = app.session.active().and_then(|st| text(st.doc.slide(slide)?, shape)).filter(|_| resp.has_focus());
+    ui.data_mut(|d| match now {
+        Some(now) => {
+            d.insert_temp(id, (now, v));
+        }
+        None => d.remove::<(String, String)>(id),
+    });
+}
+
 /// One slide in the outline: number, title editor, then its other text.
 fn outline_slide(app: &mut SlideApp, ui: &mut Ui, t: &Tokens, i: usize, s: &deckcraft_model::Slide, cur: usize) {
     let title_shape = s.shapes.iter().find(|x| x.ph_type().is_some_and(|k| k.is_title())).map(|x| x.id.0);
@@ -493,25 +510,14 @@ fn outline_slide(app: &mut SlideApp, ui: &mut Ui, t: &Tokens, i: usize, s: &deck
         let (r, _) = ui.allocate_exact_size(vec2(14.0, 10.0), Sense::hover());
         ui.painter().rect_stroke(r, CornerRadius::same(1), Stroke::new(1.0, if i == cur { t.accent } else { t.text_dim }), egui::StrokeKind::Inside);
         let id = egui::Id::unique(("ol-title", s.id.0));
-        let cur_title = s.title();
-        let mut v: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_else(|| cur_title.clone()));
+        let mut v = crate::widgets::text_draft(ui.data(|d| d.get_temp(id)), &s.title());
         let resp = ui.add(
             egui::TextEdit::singleline(&mut v).hint_text("Slide title").font(theme::bold(14.0)).frame(egui::Frame::NONE).desired_width(f32::INFINITY),
         );
         if resp.gained_focus() {
             let _ = app.run("slide.go", json!({"index": i}));
         }
-        if resp.lost_focus()
-            && v != cur_title
-            && let Some(tid) = title_shape
-        {
-            let _ = app.run("text.set", json!({"id": tid, "text": v}));
-        }
-        if !resp.has_focus() {
-            ui.data_mut(|d| d.remove::<String>(id));
-        } else {
-            ui.data_mut(|d| d.insert_temp(id, v));
-        }
+        outline_write(app, ui, id, &resp, title_shape, v, |s, _| Some(s.title()), s.id);
     });
     // Footer, date and slide-number placeholders are not outline text, as in PowerPoint.
     for sh in s.shapes.iter().filter(|x| !x.ph_type().is_some_and(|k| k.is_title() || k.is_footer_kind())) {
@@ -520,8 +526,7 @@ fn outline_slide(app: &mut SlideApp, ui: &mut Ui, t: &Tokens, i: usize, s: &deck
             continue;
         }
         let id = egui::Id::unique(("ol-body", s.id.0, sh.id.0));
-        let cur_text: String = tb.paragraphs.iter().map(|p| format!("{}{}", "\t".repeat(p.level as usize), p.text())).collect::<Vec<_>>().join("\n");
-        let mut v: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_else(|| cur_text.clone()));
+        let mut v = crate::widgets::text_draft(ui.data(|d| d.get_temp(id)), &outline_text(tb));
         ui.horizontal(|ui| {
             ui.add_space(36.0);
             let resp = ui
@@ -529,14 +534,8 @@ fn outline_slide(app: &mut SlideApp, ui: &mut Ui, t: &Tokens, i: usize, s: &deck
             if resp.gained_focus() {
                 let _ = app.run("slide.go", json!({"index": i}));
             }
-            if resp.lost_focus() && v != cur_text {
-                let _ = app.run("text.set", json!({"id": sh.id.0, "text": v}));
-            }
-            if !resp.has_focus() {
-                ui.data_mut(|d| d.remove::<String>(id));
-            } else {
-                ui.data_mut(|d| d.insert_temp(id, v.clone()));
-            }
+            let text = |s: &deckcraft_model::Slide, id: u32| s.shapes.iter().find(|x| x.id.0 == id)?.text.as_ref().map(outline_text);
+            outline_write(app, ui, id, &resp, Some(sh.id.0), v, text, s.id);
         });
     }
     ui.add_space(6.0);

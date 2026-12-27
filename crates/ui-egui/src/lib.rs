@@ -312,7 +312,13 @@ pub struct SlideApp {
     pub last_recovery: f64,
     /// Quit was confirmed (changes saved or discarded): let the window close.
     pub quit_confirmed: bool,
-    pub(crate) notes_buf: (u64, usize, notes::Draft),
+    pub(crate) notes_buf: (u64, deckcraft_model::SlideId, notes::Draft),
+    /// The field that draft is edited in.
+    pub(crate) notes_field: egui::Id,
+    /// When a letter was last typed beside the slide (seconds): a pause starts an undo step.
+    pub(crate) typed_at: Option<f64>,
+    /// Save was pressed in a text field: done once this frame's letters are in the presentation.
+    pub(crate) save_after_fields: bool,
     /// Faces borrowed from the font database for text the interface fonts can't draw (#101).
     pub ui_fonts: uifonts::UiFonts,
     /// Slide drag in the thumbnail pane or the Slide Sorter: the dragged slides and the drop gap.
@@ -327,6 +333,8 @@ pub struct SlideApp {
     pub sorter: sorter::State,
     /// The slide thumbnail pane was the last thing clicked, so ⌘A selects slides, not shapes.
     pub(crate) slides_focused: bool,
+    /// The mouse button went down in the thumbnail pane and is still held.
+    pub(crate) slides_pressed: bool,
     /// A V key press or a Paste event arrived since the last V release (see `keyboard`).
     v_seen: bool,
     /// Which recent paths exist on disk, probed once per path per session (a dead network share

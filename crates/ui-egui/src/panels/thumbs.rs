@@ -106,6 +106,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     if app.session.active().is_some_and(|d| d.selection.target.is_page_master()) {
         return;
     }
+    let work_area = ui.max_rect();
     let panel = egui::Panel::left("thumbs")
         .resizable(true)
         .default_size(app.ui.thumbs_width)
@@ -125,9 +126,16 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
             // Where the pane is scrolled to, for the control channel and tests (#917).
             app.ui.thumbs_scroll = out.state.clamped_offset().y;
         });
-    // Focus follows the last press: inside the pane keeps it, anywhere else (canvas, ribbon) drops it.
-    if let Some(pos) = ui.input(|i| if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }) {
+    // Focus follows the last press: inside the pane keeps it, elsewhere in the work area (canvas, notes,
+    // panes) drops it. Menus and bars leave it: Edit > Delete is about what one worked in before.
+    let (pressed, released) = ui.input(|i| (i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten(), i.pointer.any_released()));
+    if let Some(pos) = pressed.filter(|p| work_area.contains(*p) && ui.ctx().layer_id_at(*p).is_none_or(|l| l == ui.layer_id())) {
         app.slides_focused = panel.response.rect.contains(pos);
+        app.slides_pressed = app.slides_focused;
+    }
+    // Again on release: only then does the click let go of the object picked on the slide.
+    if released && std::mem::take(&mut app.slides_pressed) {
+        app.slides_focused = true;
     }
 }
 
@@ -254,7 +262,12 @@ fn list(app: &mut SlideApp, ui: &mut Ui) {
             }
         }
         if selected {
-            p.rect_stroke(img.expand(2.0), CornerRadius::same(4), Stroke::new(2.0, crate::theme::selection_outline(ui.ctx(), &t)), egui::StrokeKind::Outside);
+            p.rect_stroke(
+                img.expand(2.0),
+                CornerRadius::same(4),
+                Stroke::new(2.0, crate::theme::selection_outline(ui.ctx(), &t)),
+                egui::StrokeKind::Outside,
+            );
         } else {
             p.rect_stroke(
                 img,

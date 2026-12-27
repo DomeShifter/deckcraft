@@ -94,7 +94,10 @@ impl SlideApp {
             last_time: 0.0,
             last_recovery: 0.0,
             quit_confirmed: false,
-            notes_buf: (0, usize::MAX, notes::Draft::default()),
+            notes_buf: (0, deckcraft_model::SlideId(u32::MAX), notes::Draft::default()),
+            notes_field: egui::Id::NULL,
+            typed_at: None,
+            save_after_fields: false,
             ui_fonts: uifonts::UiFonts::default(),
             thumb_drag: None,
             selpane: selpane::State::default(),
@@ -102,6 +105,7 @@ impl SlideApp {
             doc_window: None,
             sorter: sorter::State::default(),
             slides_focused: false,
+            slides_pressed: false,
             v_seen: false,
             recent_checked: HashMap::new(),
             twisting: false,
@@ -329,6 +333,7 @@ impl SlideApp {
             return;
         }
         self.sync_backstage();
+        self.slides_in_hand(&ctx);
         self.keyboard(&ctx);
         self.sync_backstage();
         let c = self.host_chrome;
@@ -377,6 +382,9 @@ impl SlideApp {
                 }
             }
         });
+        if std::mem::take(&mut self.save_after_fields) {
+            self.save();
+        }
         toast::note_missing_fonts(self);
         toast::show(self, &ctx);
         dialogs::show(self, &ctx);

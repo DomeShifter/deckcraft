@@ -244,14 +244,15 @@ fn size_tab(app: &mut SlideApp, ui: &mut Ui, sh: &deckcraft_model::Shape, x: dec
     pos(ui, "Vertical", "fy", py, dy, "y");
     ui.add_space(6.0);
     ui.label(egui::RichText::new("Alt Text").font(theme::bold(13.0)));
-    let id = ui.scope_id().with(("alt", uid, sh.id.0));
-    let stored: Option<(String, String)> = ui.data_mut(|d| d.get_temp(id));
-    let mut alt = widgets::text_draft(stored, &sh.descr);
-    let r = ui.add(egui::TextEdit::multiline(&mut alt).hint_text("Alt text").desired_rows(3).desired_width(f32::INFINITY));
-    if r.lost_focus() && alt != sh.descr {
-        run(app, "shape.altText", json!({"text": alt}));
+    let mut alt = sh.descr.clone();
+    if ui.add(egui::TextEdit::multiline(&mut alt).hint_text("Alt text").desired_rows(3).desired_width(f32::INFINITY)).changed() {
+        // Kept with every letter, like the speaker notes: nothing that saves or leaves misses it.
+        let paused = app.typing_paused(ui.ctx());
+        if let Err(e) = app.session.execute_typed("shape.altText", &json!({"text": alt}), u64::from(sh.id.0), paused) {
+            app.set_status(e.to_string());
+        }
+        ui.ctx().request_repaint();
     }
-    ui.data_mut(|d| d.insert_temp(id, (sh.descr.clone(), alt)));
 }
 
 /// Render the shape-format pane with fill/line, effects, size/properties, text, and picture tabs.

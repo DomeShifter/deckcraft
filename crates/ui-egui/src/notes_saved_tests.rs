@@ -176,6 +176,22 @@ fn another_edit_ends_the_stretch() {
     assert_eq!((notes(&h, 0).as_str(), shapes(&h)), ("a", had + 1));
 }
 
+/// On to the next slide without a pause: undo takes back the words there, not those on both.
+#[test]
+fn typing_on_another_slide_is_a_step_of_its_own() {
+    let (mut h, _) = deck(2);
+    h.state_mut().run("slide.go", json!({"index": 0})).unwrap();
+    write(&mut h);
+    letters(&mut h, "a");
+    h.state_mut().run("slide.go", json!({"index": 1})).unwrap();
+    write(&mut h);
+    letters(&mut h, "b");
+    assert_eq!((notes(&h, 0).as_str(), notes(&h, 1).as_str()), ("a", "b"));
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    h.run_steps(1);
+    assert_eq!((notes(&h, 0).as_str(), notes(&h, 1).as_str()), ("a", ""));
+}
+
 /// A colleague's words before the caret move it along; words after it leave it where it is.
 #[test]
 fn the_caret_stays_at_its_words_when_the_notes_change_under_it() {
@@ -302,6 +318,8 @@ fn delete_in_the_list_takes_the_slide_once_however_long_the_key_is_held() {
         key(&mut h, Key::Delete, Modifiers::NONE, true);
     }
     assert_eq!(count(&h), 3, "the key held down takes no more");
+    h.event(Event::Key { key: Key::Delete, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+    h.run_steps(1);
     delete(&mut h);
     assert_eq!(count(&h), 2, "pressed again, it takes the next");
 }

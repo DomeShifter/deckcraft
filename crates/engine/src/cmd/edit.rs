@@ -70,15 +70,21 @@ fn redo(s: &mut Session, _p: &Value) -> Result<Value> {
     restore(s, true)
 }
 
+/// Copy takes the slides too when nothing on the slide is picked. Cut and Delete do not: they need
+/// to be told, or the slide goes when the picked object has just gone.
 fn slides_scope(s: &Session, p: &Value) -> bool {
+    asks_for_slides(p) || s.active().is_some_and(|d| d.selection.shapes.is_empty() && d.selection.text.is_none() && !d.selection.slides.is_empty())
+}
+
+/// The caller says it means slides: the list of slides, or the grid.
+fn asks_for_slides(p: &Value) -> bool {
     str_param(p, "scope") == Some("slides")
-        || s.active().is_some_and(|d| d.selection.shapes.is_empty() && d.selection.text.is_none() && !d.selection.slides.is_empty())
 }
 
 fn copy_inner(s: &mut Session, p: &Value) -> Result<String> {
     let st = s.doc()?;
     // Text selection.
-    if let Some(t) = &st.selection.text {
+    if let Some(t) = st.selection.text.as_ref().filter(|_| !asks_for_slides(p)) {
         if t.is_range() {
             let body = super::text::body_of(st, t).cloned().unwrap_or_default();
             let (a, b) = t.ordered();
@@ -177,7 +183,15 @@ fn copied_html(s: &Session) -> String {
 }
 
 fn cut(s: &mut Session, p: &Value) -> Result<Value> {
-    let caret = copying_caret(s);
+    let slides = asks_for_slides(p);
+    let sel = &s.doc()?.selection;
+    let named = p.get("id").is_some() || p.get("ids").is_some();
+    let nothing = if slides { sel.target != crate::Target::Slides } else { sel.text.is_none() && sel.shapes.is_empty() && !named };
+    if nothing {
+        // No `text` in the answer: what was copied before stays on the clipboard.
+        return Ok(json!({}));
+    }
+    let caret = !slides && copying_caret(s);
     let t = copy_inner(s, p)?;
     if caret {
         // Nothing is selected, so there is nothing to cut; `delete` would remove the next character.
@@ -609,11 +623,12 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {
+    if asks_for_slides(p) && ids_param(p, "ids").is_none() {
+        // While a master or layout is edited the slides are out of sight.
+        return if s.doc()?.selection.target == crate::Target::Slides { s.execute("slide.delete", &json!({})) } else { ok() };
+    }
     if s.doc()?.selection.text.is_some() && ids_param(p, "ids").is_none() {
         return super::text::delete_dir(s, "forward");
-    }
-    if slides_scope(s, p) && ids_param(p, "ids").is_none() {
-        return s.execute("slide.delete", &json!({}));
     }
     // With table cells selected, Delete clears their text and keeps the table, as in PowerPoint.
     let sel = &s.doc()?.selection;

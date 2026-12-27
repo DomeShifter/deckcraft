@@ -2,16 +2,18 @@
 //! drawn with their formatting: bold, italic, underline, strikethrough and size from the runs,
 //! indents (wrapped lines included) and bullets or numbers from the paragraphs. Each edit is
 //! applied to a formatted draft, so typed text takes the formatting where it lands and the rest
-//! keeps its own; the draft is saved with `slide.notes {body}` once the editor loses focus.
+//! keeps its own. The draft goes into the presentation with every letter ([`write`]), so a save, a print or
+//! a version put on the page never misses it.
 
 use std::sync::Arc;
 
-use deckcraft_model::edit;
 use deckcraft_model::text::{Bullet, Paragraph, RunProps, Strike, TextBody};
+use deckcraft_model::{SlideId, edit};
 use egui::text::{Galley, LayoutJob, TextFormat};
 use egui::{Align2, Color32, Stroke, Ui, vec2};
+use serde_json::json;
 
-use crate::theme;
+use crate::{SlideApp, theme};
 
 /// Size and colour of a notes editor's text.
 pub struct Look {
@@ -26,13 +28,73 @@ pub struct Look {
 pub struct Draft {
     pub text: String,
     pub body: TextBody,
-    /// Edited since it was saved.
-    pub edited: bool,
 }
 
 impl Draft {
     pub fn new(body: &TextBody) -> Self {
-        Draft { text: body.text(), body: body.clone(), edited: false }
+        Draft { text: body.text(), body: body.clone() }
+    }
+}
+
+/// A pause this long in typing starts a new undo step (seconds).
+const PAUSE: f64 = 2.0;
+
+/// Where the caret goes when `old` became `new` under it: it stays at its words.
+pub(crate) fn moved_caret(old: &str, new: &str, at: usize) -> usize {
+    let (old, new): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
+    let same = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let room = old.len().min(new.len()) - same;
+    let tail = old.iter().rev().zip(new.iter().rev()).take(room).take_while(|(a, b)| a == b).count();
+    if at > same && at >= old.len() - tail { new.len() - (old.len() - at.min(old.len())) } else { at.min(new.len()) }
+}
+
+/// Before the editor `id` is drawn: the draft is the shown slide's notes as the presentation has
+/// them, whoever changed them. The field's own undo starts afresh when they are not the ones it
+/// held, or it would bring back another slide's words.
+pub(crate) fn follow(app: &mut SlideApp, ctx: &egui::Context, id: egui::Id) -> Option<SlideId> {
+    let st = app.session.active()?;
+    let s = st.current_slide()?;
+    let (uid, slide) = (st.uid, s.id);
+    let (had_uid, had_slide, draft) = &app.notes_buf;
+    if (*had_uid, *had_slide, app.notes_field) == (uid, slide, id) && draft.body == s.notes {
+        return Some(slide);
+    }
+    let new = Draft::new(&s.notes);
+    if let Some(mut field) = egui::text_edit::TextEditState::load(ctx, id) {
+        field.clear_undoer();
+        if let Some(mut range) = field.cursor.char_range() {
+            for c in [&mut range.primary, &mut range.secondary] {
+                c.index.0 =
+                    if *had_slide == slide { moved_caret(&draft.text, &new.text, c.index.0) } else { c.index.0.min(new.text.chars().count()) };
+            }
+            field.cursor.set_char_range(Some(range));
+        }
+        field.store(ctx, id);
+    }
+    app.notes_buf = (uid, slide, new);
+    app.notes_field = id;
+    Some(slide)
+}
+
+/// After the editor: what was typed goes into the presentation at once.
+pub(crate) fn write(app: &mut SlideApp, ctx: &egui::Context, slide: SlideId, draft: Draft) {
+    let typed = draft.text != app.notes_buf.2.text;
+    if typed && let Some(index) = app.session.active().and_then(|st| st.doc.slide_index(slide)) {
+        let new_step = app.typing_paused(ctx);
+        let params = json!({"body": draft.body, "index": index});
+        if let Err(e) = app.session.execute_typed("slide.notes", &params, u64::from(slide.0), new_step) {
+            app.set_status(e.to_string());
+        }
+        ctx.request_repaint();
+    }
+    app.notes_buf.2 = draft;
+}
+
+impl SlideApp {
+    /// A letter was typed beside the slide: whether it came after a pause.
+    pub(crate) fn typing_paused(&mut self, ctx: &egui::Context) -> bool {
+        let now = ctx.input(|i| i.time);
+        self.typed_at.replace(now).is_none_or(|t| now - t > PAUSE)
     }
 }
 
@@ -202,7 +264,6 @@ pub fn editor(
     let out = configure(egui::TextEdit::multiline(&mut draft.text)).layouter(&mut layouter).show(ui);
     if draft.body.text() != draft.text {
         edit::replace_text(&mut draft.body, &draft.text);
-        draft.edited = true;
     }
     if draft.body.text() == draft.text {
         paint_bullets(&ui.painter().with_clip_rect(out.text_clip_rect), &draft.body, &out.galley, out.galley_pos, size, color);

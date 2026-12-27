@@ -66,8 +66,10 @@ impl SlideApp {
     /// egui-winit drops Ctrl+V, and the shortcut could no longer paste the shape here (#182).
     pub(super) fn publish_clipboard(&mut self, ctx: &egui::Context, cut: bool) {
         let cmd = if cut { "edit.cut" } else { "edit.copy" };
-        let Ok(v) = self.session.execute(cmd, &json!({})) else { return };
-        let text = v.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+        let params = if cut && self.slides_in_hand(ctx) { json!({"scope": "slides"}) } else { json!({}) };
+        let Ok(v) = self.session.execute(cmd, &params) else { return };
+        // Nothing was cut: what is on the clipboard stays.
+        let Some(text) = v.get("text").and_then(Value::as_str).map(str::to_string) else { return };
         let html = v.get("html").and_then(Value::as_str).unwrap_or("").to_string();
         if self.session.clipboard.slides.is_empty() && !html.is_empty() && self.services.clipboard_set_html.as_mut().is_some_and(|f| f(&html, &text))
         {

@@ -181,18 +181,9 @@ pub fn notes_pane(app: &mut SlideApp, ui: &mut Ui) {
     if st.selection.target != deckcraft_engine::Target::Slides {
         return;
     }
-    let (idx, uid) = (st.selection.slide, st.uid);
-    // Save an edited draft once the field has lost focus or another slide is shown (before
-    // anything reloads it), to the slide it was written on.
+    let idx = st.selection.slide;
     let id = egui::Id::unique("notes_edit");
-    let focused = ui.ctx().memory(|m| m.has_focus(id));
-    if app.notes_buf.2.edited && (!focused || app.notes_buf.0 != uid || app.notes_buf.1 != idx) {
-        app.notes_buf.2.edited = false;
-        if app.notes_buf.0 == uid {
-            let _ = app.run("slide.notes", json!({"body": app.notes_buf.2.body, "index": app.notes_buf.1}));
-        }
-    }
-    let notes = app.session.active().and_then(|st| st.current_slide()).map(|s| s.notes.clone()).unwrap_or_default();
+    let slide = crate::notes::follow(app, ui.ctx(), id);
     egui::Panel::bottom("notes")
         .resizable(true)
         .default_size(app.ui.notes_height)
@@ -203,10 +194,6 @@ pub fn notes_pane(app: &mut SlideApp, ui: &mut Ui) {
             let rect = ui.max_rect();
             ui.painter()
                 .line_segment([pos2(rect.min.x - 8.0, rect.min.y - 6.0), pos2(rect.max.x + 8.0, rect.min.y - 6.0)], Stroke::new(1.0, t.separator));
-            // Keep a local draft per slide, following the notes while the field isn't focused.
-            if app.notes_buf.0 != uid || app.notes_buf.1 != idx || (!focused && app.notes_buf.2.body != notes) {
-                app.notes_buf = (uid, idx, crate::notes::Draft::new(&notes));
-            }
             let mut draft = app.notes_buf.2.clone();
             let look = crate::notes::Look { size: 14.0, color: None };
             // Long notes scroll inside the pane instead of spilling over the slide (#221).
@@ -266,6 +253,9 @@ pub fn notes_pane(app: &mut SlideApp, ui: &mut Ui) {
                     )
                 });
             }
+            if let Some(slide) = slide {
+                crate::notes::write(app, ui.ctx(), slide, draft.clone());
+            }
             let mut changed: Option<String> = None;
             if app.squiggles.notes_menu.is_some() {
                 r.context_menu(|ui| {
@@ -316,14 +306,9 @@ pub fn notes_pane(app: &mut SlideApp, ui: &mut Ui) {
                 app.squiggles.notes_menu = None;
                 draft.text = buf.clone();
                 deckcraft_model::edit::replace_text(&mut draft.body, &buf);
-                draft.edited = false;
                 let _ = app.run("slide.notes", json!({"body": draft.body, "index": idx}));
+                app.notes_buf.2 = draft;
             }
-            if r.lost_focus() && draft.edited {
-                draft.edited = false;
-                let _ = app.run("slide.notes", json!({"body": draft.body, "index": idx}));
-            }
-            app.notes_buf.2 = draft;
         });
 }
 

@@ -22,7 +22,7 @@ pub fn specs() -> Vec<CommandSpec> {
             new
         ),
         cmd!("slide.duplicate", "Duplicate Slide", ["Insert"], None, "{index?}", has_slide, duplicate),
-        cmd!("slide.delete", "Delete Slide", ["Edit"], None, "{index?, ids?: [slide id]}", has_slide, delete),
+        cmd!("slide.delete", "Delete Slide", ["Edit"], None, "{index?, ids?: [slide id]}", can_delete, delete),
         cmd!(
             "slide.move",
             "Move Slide",
@@ -243,6 +243,14 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn src_id(doc: &Presentation, i: usize) -> SlideId {
     doc.slides.get(i).map(|s| s.id).unwrap_or_default()
+}
+
+/// Not while a master or layout is edited: the slides are out of sight. Commands that take away
+/// slides they made themselves (Photo Album) still can.
+fn can_delete(s: &Session) -> std::result::Result<(), String> {
+    has_slide(s)?;
+    let editing_master = s.active().is_some_and(|d| d.selection.target != crate::Target::Slides);
+    if s.depth == 0 && editing_master { Err("close the master view to delete slides".into()) } else { Ok(()) }
 }
 
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {

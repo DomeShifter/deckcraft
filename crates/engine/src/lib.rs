@@ -28,6 +28,7 @@ pub mod spell;
 pub mod templates;
 pub mod thesaurus;
 pub mod tools;
+pub mod typing;
 
 use std::sync::Arc;
 
@@ -237,6 +238,8 @@ pub struct DocState {
     /// The list AutoFormat just started from a typed `* ` or `1. `, so Backspace right after
     /// can put the typed text back.
     pub auto_list: Option<cmd::text::AutoList>,
+    /// The last text typed beside the slide ([`Session::execute_typed`]).
+    pub typed: Option<typing::Typed>,
 }
 
 static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -266,6 +269,7 @@ impl DocState {
             compare: None,
             last_duplicate: None,
             auto_list: None,
+            typed: None,
         }
     }
     pub fn is_dirty(&self) -> bool {

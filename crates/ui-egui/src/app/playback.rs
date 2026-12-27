@@ -7,6 +7,22 @@ impl SlideApp {
         self.ui.view == ViewMode::Sorter || (self.ui.view == ViewMode::Normal && self.slides_focused)
     }
 
+    /// Whether Delete and Cut take slides: the person works in the list of slides or the grid, and
+    /// has nothing on a slide picked. Picking something, or leaving for another view, leaves the list.
+    pub(crate) fn slides_worked_in(&mut self) -> bool {
+        let Some(st) = self.session.active() else { return false };
+        let on_slides = st.selection.target == deckcraft_engine::Target::Slides;
+        let picked = !st.selection.shapes.is_empty() || st.selection.text.is_some();
+        self.slides_focused &= on_slides && !picked && self.ui.view == ViewMode::Normal;
+        on_slides && self.slides_list_focused()
+    }
+
+    /// The same for a key: typing in a field leaves the list too.
+    pub(crate) fn slides_in_hand(&mut self, ctx: &egui::Context) -> bool {
+        self.slides_focused &= !ctx.text_edit_focused();
+        self.slides_worked_in()
+    }
+
     /// First slide Play from Start should open: the custom show or range, skipping hidden slides.
     pub fn show_start_index(&self) -> usize {
         self.session.active().and_then(|d| deckcraft_anim::show_order(&d.doc).first().copied()).unwrap_or(0)

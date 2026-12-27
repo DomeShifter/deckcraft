@@ -98,6 +98,12 @@ impl SlideApp {
         if ctx.memory(|m| m.focused().is_some()) || modal {
             // A stock field/modal/palette owns input now. Retire the custom fence, then visit
             // controls in raw order; stock text/key events are left for the stock widgets.
+            // Save is no field's own key: it saves, with the letters typed in this same frame.
+            self.save_after_fields |= !modal
+                && self.session.active().is_some()
+                && events.iter().any(|e| {
+                    matches!(e, egui::Event::Key { key: egui::Key::S, pressed: true, repeat: false, modifiers: m, .. } if m.command && !m.shift && !m.alt)
+                });
             self.suspend_ime_reset(viewport);
             self.route_ime_controls_only(ctx, &events);
             return;
@@ -176,7 +182,7 @@ impl SlideApp {
                         self.note_application_edit(ctx);
                     }
                 }
-                egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                egui::Event::Key { key, pressed: true, modifiers, repeat, .. } => {
                     if key == egui::Key::Tab {
                         // The slide has the keyboard, so Tab is ours (indent, tab character, next
                         // shape). Left to egui it would also focus the first ribbon widget, and
@@ -189,6 +195,13 @@ impl SlideApp {
                     }
                     let mods = Mods { shift: modifiers.shift, alt: modifiers.alt, cmd: modifiers.command || modifiers.ctrl };
                     if !self.session.tool.drawing_freeform() && menus::ui_shortcut(self, key, mods) {
+                        continue;
+                    }
+                    if key == egui::Key::Delete && modifiers.is_none() && self.slides_in_hand(ctx) {
+                        // Held down it takes one slide, not one after the other.
+                        if !repeat {
+                            let _ = self.run("edit.delete", json!({"scope": "slides"}));
+                        }
                         continue;
                     }
                     let name = key_name(key);

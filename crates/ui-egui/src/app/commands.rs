@@ -22,6 +22,11 @@ impl SlideApp {
         if id == "edit.paste" && params.get("text").is_none() && self.services.menu_paste.as_mut().is_some_and(|f| f()) {
             return Ok(json!({}));
         }
+        // Edit > Delete and Cut do not say what they take: slides only while the person works in their list.
+        let mut params = params;
+        if matches!(id, "edit.delete" | "edit.cut") && ["id", "ids", "scope"].iter().all(|k| params.get(k).is_none()) && self.slides_worked_in() {
+            params = json!({"scope": "slides"});
+        }
         let r = if UI_COMMANDS.iter().any(|c| c.0 == id) {
             self.run_ui(id, &params)
         } else if id == "file.save" && self.services.host_save.is_some() && params.get("path").is_none() {
