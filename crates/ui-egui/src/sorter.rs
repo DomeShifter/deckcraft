@@ -488,7 +488,8 @@ fn outline_write(
     let Some(shape) = shape else { return };
     if resp.changed() {
         let paused = app.typing_paused(ui.ctx());
-        if let Err(e) = app.session.execute_typed("text.set", &json!({"id": shape, "text": v}), u64::from(shape), paused) {
+        let field = deckcraft_engine::typing::Field::on_slide(slide, deckcraft_model::ShapeId(shape));
+        if let Err(e) = app.session.execute_typed("text.set", &json!({"id": shape, "text": v}), field, paused) {
             app.set_status(e.to_string());
         }
         ui.ctx().request_repaint();

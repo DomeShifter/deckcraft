@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use deckcraft_engine::typing::Field;
 use deckcraft_model::text::{Bullet, Paragraph, RunProps, Strike, TextBody};
 use deckcraft_model::{SlideId, edit};
 use egui::text::{Galley, LayoutJob, TextFormat};
@@ -82,7 +83,7 @@ pub(crate) fn write(app: &mut SlideApp, ctx: &egui::Context, slide: SlideId, dra
     if typed && let Some(index) = app.session.active().and_then(|st| st.doc.slide_index(slide)) {
         let new_step = app.typing_paused(ctx);
         let params = json!({"body": draft.body, "index": index});
-        if let Err(e) = app.session.execute_typed("slide.notes", &params, u64::from(slide.0), new_step) {
+        if let Err(e) = app.session.execute_typed("slide.notes", &params, Field::notes(slide), new_step) {
             app.set_status(e.to_string());
         }
         ctx.request_repaint();
