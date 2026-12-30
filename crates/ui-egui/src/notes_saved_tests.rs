@@ -918,3 +918,198 @@ fn the_alt_text_window_leaves_the_other_objects_words() {
         assert!(steps(&h) <= before + 1, "one undo step");
     }
 }
+
+/// Ctrl+X held down sends one Cut after the other: it takes one slide, and that one stays to be pasted.
+#[test]
+fn cut_held_in_the_list_takes_one_slide() {
+    let (mut h, _) = deck(5);
+    let p = in_list(&h);
+    click(&mut h, p);
+    let first = h.state().session.active().unwrap().doc.slides[0].id;
+    h.event(Event::ModifiersChanged(Modifiers::COMMAND));
+    for _ in 0..4 {
+        h.event(Event::Cut);
+        h.run_steps(1);
+    }
+    assert_eq!(count(&h), 4, "the key held down takes no more");
+    assert_eq!(h.state().session.clipboard.slides.iter().map(|s| s.id).collect::<Vec<_>>(), [first]);
+    // X let go and pressed again, Ctrl still down.
+    h.event(Event::Key { key: Key::X, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::COMMAND });
+    h.run_steps(1);
+    h.event(Event::Cut);
+    h.run_steps(1);
+    assert_eq!(count(&h), 3, "pressed again, it takes the next");
+    // A browser may keep the release of X to itself: letting go of Ctrl counts too.
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(1);
+    h.event(Event::ModifiersChanged(Modifiers::COMMAND));
+    h.event(Event::Cut);
+    h.run_steps(1);
+    assert_eq!(count(&h), 2);
+}
+
+/// Keys that arrive together are taken one after the other: the object picked by the first one leaves the list.
+#[test]
+fn keys_that_arrive_together_leave_the_list_too() {
+    let (mut h, _) = deck(3);
+    h.state_mut().run("edit.selectAll", json!({})).unwrap();
+    h.state_mut().run("edit.delete", json!({})).unwrap();
+    rect(&mut h);
+    let p = in_list(&h);
+    click(&mut h, p);
+    assert_eq!(shapes(&h), 1);
+    let press = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    h.input_mut().events.extend([Key::Tab, Key::Backspace, Key::Delete].map(press));
+    h.run_steps(2);
+    assert_eq!(shapes(&h), 0, "Tab picked the rectangle, Backspace took it");
+    assert_eq!(count(&h), 3, "Delete had nothing left to take");
+}
+
+/// Which slides are picked in the list, by their place.
+fn picked(h: &Harness) -> Vec<usize> {
+    let d = h.state().session.active().unwrap();
+    let mut at: Vec<usize> = d.selection.slides.iter().filter_map(|id| d.doc.slide_index(*id)).collect();
+    at.sort_unstable();
+    at
+}
+
+/// Backspace is Delete there too: every slide picked goes, and held down it takes no more.
+#[test]
+fn backspace_in_the_list_takes_the_slides_picked() {
+    let (mut h, _) = deck(5);
+    let p = in_list(&h);
+    click(&mut h, p);
+    h.state_mut().run("slide.selectSlides", json!({"indices": [0, 1]})).unwrap();
+    key(&mut h, Key::Backspace, Modifiers::NONE, false);
+    assert_eq!(count(&h), 3);
+    key(&mut h, Key::Backspace, Modifiers::NONE, true);
+    assert_eq!(count(&h), 3, "held down");
+}
+
+/// Ctrl+D copies the slides picked in the list, and still the object picked on the slide.
+#[test]
+fn ctrl_d_in_the_list_copies_the_slides_picked() {
+    let (mut h, _) = deck(4);
+    let p = in_list(&h);
+    click(&mut h, p);
+    key(&mut h, Key::D, Modifiers::COMMAND, false);
+    assert_eq!(count(&h), 5);
+    h.state_mut().run("slide.selectSlides", json!({"indices": [0, 1]})).unwrap();
+    key(&mut h, Key::D, Modifiers::COMMAND, false);
+    assert_eq!(count(&h), 7);
+    key(&mut h, Key::D, Modifiers::COMMAND, true);
+    assert_eq!(count(&h), 7, "held down");
+    rect(&mut h);
+    let had = shapes(&h);
+    key(&mut h, Key::D, Modifiers::COMMAND, false);
+    assert_eq!((count(&h), shapes(&h)), (7, had + 1));
+}
+
+/// Shift with an arrow picks one slide more, or one less on the way back, and stops at the ends.
+#[test]
+fn shift_and_an_arrow_pick_more_slides() {
+    let (mut h, _) = deck(4);
+    let p = in_list(&h);
+    click(&mut h, p);
+    for (arrow, want) in [
+        (Key::ArrowUp, vec![0]),
+        (Key::ArrowDown, vec![0, 1]),
+        (Key::ArrowDown, vec![0, 1, 2]),
+        (Key::ArrowUp, vec![0, 1]),
+        (Key::ArrowDown, vec![0, 1, 2]),
+        (Key::ArrowDown, vec![0, 1, 2, 3]),
+        (Key::ArrowDown, vec![0, 1, 2, 3]),
+        (Key::ArrowUp, vec![0, 1, 2]),
+    ] {
+        key(&mut h, arrow, Modifiers::SHIFT, false);
+        assert_eq!(picked(&h), want, "{arrow:?}");
+    }
+    delete(&mut h);
+    assert_eq!(count(&h), 1);
+}
+
+/// A show starts on a slide, and the keys stay with that slide when it ends; so too when a double click in the
+/// list started it.
+#[test]
+fn after_a_show_the_keys_belong_to_the_slide() {
+    for twice in [false, true] {
+        let (mut h, _) = deck(4);
+        let p = in_list(&h);
+        click(&mut h, p);
+        if twice {
+            click(&mut h, p);
+        } else {
+            h.state_mut().run("show.start", json!({"from": 0})).unwrap();
+        }
+        h.run_steps(2);
+        assert!(h.state().show.is_some(), "a double click: {twice}");
+        h.state_mut().run("show.end", json!({})).unwrap();
+        h.run_steps(2);
+        delete(&mut h);
+        key(&mut h, Key::Backspace, Modifiers::NONE, false);
+        h.event(Event::Cut);
+        h.run_steps(2);
+        assert_eq!(count(&h), 4, "a double click: {twice}");
+        click(&mut h, p);
+        delete(&mut h);
+        assert_eq!(count(&h), 3, "a click in the list goes back to it, a double click: {twice}");
+    }
+}
+
+/// Whatever was done on the slide, with several slides still chosen in the list or not: no slide goes.
+#[test]
+fn no_key_on_the_slide_takes_a_slide() {
+    type Before = fn(&mut Harness);
+    let before: [(&str, Before); 5] = [
+        ("several slides chosen", |h| {
+            h.state_mut().run("slide.selectSlides", json!({"indices": [0, 1]})).unwrap();
+        }),
+        ("undo", |h| {
+            rect(h);
+            key(h, Key::Z, Modifiers::COMMAND, false);
+        }),
+        ("another slide", |h| key(h, Key::PageDown, Modifiers::NONE, false)),
+        ("a new slide", |h| {
+            h.state_mut().run("slide.new", json!({})).unwrap();
+        }),
+        ("words typed", |h| {
+            h.state_mut().run("insert.textBox", json!({"rect": [100, 300, 300, 40], "text": "words"})).unwrap();
+            h.state_mut().run("text.edit", json!({})).unwrap();
+            h.run_steps(2);
+            for _ in 0..3 {
+                key(h, Key::Escape, Modifiers::NONE, false);
+            }
+        }),
+    ];
+    for (what, act) in before {
+        let (mut h, _) = deck(4);
+        let p = in_list(&h);
+        click(&mut h, p);
+        let p = beside_slide(&h);
+        click(&mut h, p);
+        act(&mut h);
+        h.run_steps(2);
+        let had = count(&h);
+        for _ in 0..3 {
+            delete(&mut h);
+            key(&mut h, Key::Backspace, Modifiers::NONE, false);
+            h.event(Event::Cut);
+            h.run_steps(2);
+        }
+        assert_eq!(count(&h), had, "{what}");
+    }
+}
+
+#[test]
+fn no_slide_goes_during_a_show() {
+    let (mut h, _) = deck(3);
+    let p = in_list(&h);
+    click(&mut h, p);
+    h.state_mut().run("show.start", json!({"from": 0})).unwrap();
+    h.run_steps(2);
+    assert!(h.state().show.is_some());
+    delete(&mut h);
+    h.event(Event::Cut);
+    h.run_steps(2);
+    assert_eq!(count(&h), 3);
+}
