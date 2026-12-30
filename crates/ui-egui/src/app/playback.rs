@@ -1,6 +1,6 @@
 use super::{AnimPreview, SlideApp, Value, ViewMode, json, media, preview, show};
 
-pub(crate) const FOLDED: &str = "Some of these slides were in a folded section. It is open now: do it again to remove them.";
+pub(crate) const FOLDED: &str = "Some of these slides were in a closed section. Do it again to remove them.";
 
 impl SlideApp {
     /// Whether ⌘A should act on the slide list: always in the sorter, in Normal view once the
@@ -48,14 +48,15 @@ impl SlideApp {
             opened |= self.sorter.collapsed.remove(&key);
         }
         if opened {
-            self.set_status(FOLDED);
+            self.notify(FOLDED);
         }
         opened
     }
 
-    /// Under an open menu or a show that has just started the slides stay as they are.
+    /// Under an open menu or a show that has just started the slides stay as they are. The keys are read
+    /// before the menus are drawn, so `Context::any_popup_open`, which knows only this frame's, says no here.
     pub(super) fn slides_covered(&self, ctx: &egui::Context) -> bool {
-        self.show.is_some() || ctx.any_popup_open()
+        self.show.is_some() || egui::Popup::is_any_open(ctx)
     }
 
     /// The keys of the list of slides. True when the key was one; `covered`, it does nothing.
