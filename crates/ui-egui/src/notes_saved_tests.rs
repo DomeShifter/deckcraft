@@ -1151,18 +1151,18 @@ fn no_key_changes_the_slides_under_an_open_menu() {
     h.run_steps(2);
     let keys = [(Key::Delete, Modifiers::NONE), (Key::Backspace, Modifiers::NONE), (Key::D, Modifiers::COMMAND), (Key::ArrowDown, Modifiers::SHIFT)];
     for (k, modifiers) in keys {
-        assert!(h.ctx.any_popup_open(), "the menu is open, before {k:?}");
+        assert!(egui::Popup::is_any_open(&h.ctx), "the menu is open, before {k:?}");
         key(&mut h, k, modifiers, false);
         let_go(&mut h, k);
         assert_eq!((count(&h), picked(&h)), (4, vec![0]), "{k:?}");
     }
-    assert!(h.ctx.any_popup_open(), "the menu is open, before Ctrl+X");
+    assert!(egui::Popup::is_any_open(&h.ctx), "the menu is open, before Ctrl+X");
     h.event(Event::Cut);
     h.run_steps(2);
     assert_eq!(count(&h), 4, "Ctrl+X");
     key(&mut h, Key::Escape, Modifiers::NONE, false);
     h.run_steps(2);
-    assert!(!h.ctx.any_popup_open());
+    assert!(!egui::Popup::is_any_open(&h.ctx));
     click(&mut h, p);
     delete(&mut h);
     assert_eq!(count(&h), 3, "the menu is gone");

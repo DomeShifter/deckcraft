@@ -317,6 +317,7 @@ fn slides_in_a_folded_section_are_shown_before_they_go() {
         h.run_steps(2);
         assert_eq!(slide_order(&h).len(), 4, "{what}: none has gone");
         assert!(h.query_by_label("Slide 3").is_some(), "{what}: now it is on screen");
+        assert!(h.query_by_label_contains("in a closed section").is_some(), "{what}: the window says why none has gone");
         take(&mut h);
         h.run_steps(2);
         assert_eq!(slide_order(&h).len(), 2, "{what}: again");

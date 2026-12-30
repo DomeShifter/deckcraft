@@ -973,6 +973,25 @@ mod tests {
         assert_eq!(sec.first(), Some(&orig));
     }
 
+    /// Slide 1 stands before the first section: its copy stays out of the sections, the copy of slide 2 joins its own.
+    #[test]
+    fn a_copy_of_a_slide_without_a_section_stays_without() {
+        let (mut s, ids) = deck(3);
+        s.execute("section.add", &json!({"at": 1})).expect("section");
+        s.edit(|doc, _| {
+            doc.sections.retain(|x| !x.slides.iter().any(|id| id.0 == ids[0]));
+            Ok(())
+        })
+        .expect("slide 1 in no section");
+        s.execute("slide.selectSlides", &json!({"indices": [0, 1]})).expect("pick");
+        s.execute("slide.duplicate", &json!({})).expect("duplicate");
+        let now = order(&s);
+        assert_eq!((now.len(), now[0], now[2], now[4]), (5, ids[0], ids[1], ids[2]), "each copy directly after its slide");
+        let sections: Vec<Vec<u32>> = s.doc().expect("doc").doc.sections.iter().map(|x| x.slides.iter().map(|id| id.0).collect()).collect();
+        assert_eq!(sections, [now[2..].to_vec()], "only slide 1 and its copy are in no section");
+        assert_eq!(selected(&s), (3, vec![now[1], now[3]]));
+    }
+
     #[test]
     fn new_slide_body_leading_tabs_become_levels() {
         let mut s = Session::with_new();
