@@ -126,6 +126,10 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
             // Where the pane is scrolled to, for the control channel and tests (#917).
             app.ui.thumbs_scroll = out.state.clamped_offset().y;
         });
+    // The second click of a double click started a show: that left the list (`start_show`).
+    if app.show.is_some() {
+        return;
+    }
     // Focus follows the last press: inside the pane keeps it, elsewhere in the work area (canvas, notes,
     // panes) drops it. Menus and bars leave it: Edit > Delete is about what one worked in before.
     let (pressed, released) = ui.input(|i| (i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten(), i.pointer.any_released()));

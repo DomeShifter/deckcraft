@@ -211,27 +211,30 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
     };
     s.edit(|doc, sel| {
         let last = *indices.last().unwrap_or(&0);
-        let mut new_ids = vec![];
-        for (k, i) in indices.iter().enumerate() {
-            let Some(src) = doc.slides.get(*i).map(|x| x.as_ref().clone()) else { continue };
-            let mut copy = src;
-            copy.id = SlideId(doc.alloc_id().ok_or_else(|| bad("slide.duplicate", NO_ID_SPACE))?);
-            // Animations follow the new shape ids, triggers included.
-            let map = super::edit::reid("slide.duplicate", doc, &mut copy.shapes)?;
-            super::edit::remap_animations(&mut copy.animations, &map);
-            let section = doc.section_of(src_id(doc, *i));
-            let at = (last + 1 + k).min(doc.slides.len());
-            new_ids.push(copy.id);
-            let nid = copy.id;
-            doc.slides.insert(at, Arc::new(copy));
-            if let Some(si) = section
-                && let Some(sec) = doc.sections.get_mut(si)
-            {
-                sec.slides.push(nid);
-                // Keep the section list in document order so the copy sits next to its source.
-                let order: Vec<SlideId> = doc.slides.iter().map(|x| x.id).collect();
-                sec.slides.sort_by_key(|x| order.iter().position(|o| o == x).unwrap_or(usize::MAX));
+        let mut new_ids: Vec<SlideId> = vec![];
+        // The copies of a section's slides land as one run after the last of them, so they stay in that section.
+        let runs: Vec<(Option<usize>, Vec<usize>)> = indices
+            .chunk_by(|a, b| doc.section_of(src_id(doc, *a)) == doc.section_of(src_id(doc, *b)))
+            .filter_map(|run| Some((doc.section_of(src_id(doc, *run.first()?)), run.to_vec())))
+            .collect();
+        for (section, run) in runs {
+            // The runs before this one moved its slides on.
+            let shift = new_ids.len();
+            let at = run.last().map_or(0, |i| i + 1 + shift);
+            let mut copies = vec![];
+            for i in run {
+                let Some(mut copy) = doc.slides.get(i + shift).map(|x| x.as_ref().clone()) else { continue };
+                copy.id = SlideId(doc.alloc_id().ok_or_else(|| bad("slide.duplicate", NO_ID_SPACE))?);
+                // Animations follow the new shape ids, triggers included.
+                let map = super::edit::reid("slide.duplicate", doc, &mut copy.shapes)?;
+                super::edit::remap_animations(&mut copy.animations, &map);
+                copies.push(copy.id);
+                doc.slides.insert((at + copies.len() - 1).min(doc.slides.len()), Arc::new(copy));
             }
+            if section.is_some() && !copies.is_empty() {
+                reassign_sections(doc, &copies, at);
+            }
+            new_ids.extend(copies);
         }
         sel.slide = (last + new_ids.len()).min(doc.slides.len().saturating_sub(1));
         sel.slides = new_ids.clone();

@@ -56,8 +56,9 @@ impl SlideApp {
         let mut image_paste = false;
         let mut pasted_image_event = false;
         // Ctrl+X held down sends one Cut after the other, each without saying so. A Cut is a new press
-        // once X (or the Delete of Shift+Delete) went up, or Ctrl or Shift did: a Mac browser keeps the
-        // release of X to itself while Command is down.
+        // once X (or the Delete of Shift+Delete) went up, or Ctrl or Shift did. A Mac browser keeps the
+        // release of a letter to itself while Command is down: there a second Command+X, and a second
+        // Command+D in the list of slides, count as held until Command goes up.
         self.cut_seen &= ctx.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift);
         for e in &events {
             match e {
@@ -159,7 +160,7 @@ impl SlideApp {
                 egui::Event::Cut => {
                     // Held down it takes one slide, not one after the other.
                     let repeat = std::mem::replace(&mut self.cut_seen, true);
-                    if !(repeat && in_list) {
+                    if !(in_list && (repeat || self.slides_covered(ctx))) {
                         self.publish_clipboard(ctx, true);
                     }
                 }
@@ -210,7 +211,7 @@ impl SlideApp {
                     if !self.session.tool.drawing_freeform() && menus::ui_shortcut(self, key, mods) {
                         continue;
                     }
-                    if in_list && self.list_key(key, modifiers, repeat) {
+                    if in_list && self.list_key(key, modifiers, repeat, self.slides_covered(ctx)) {
                         continue;
                     }
                     let name = key_name(key);

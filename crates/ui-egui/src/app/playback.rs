@@ -1,5 +1,7 @@
 use super::{AnimPreview, SlideApp, Value, ViewMode, json, media, preview, show};
 
+pub(crate) const FOLDED: &str = "Some of these slides were in a folded section. It is open now: do it again to remove them.";
+
 impl SlideApp {
     /// Whether ⌘A should act on the slide list: always in the sorter, in Normal view once the
     /// thumbnail pane has been clicked.
@@ -10,11 +12,16 @@ impl SlideApp {
     /// Whether Delete and Cut take slides: the person works in the list of slides or the grid, and
     /// has nothing on a slide picked. Picking something, or leaving for another view, leaves the list.
     pub(crate) fn slides_worked_in(&mut self) -> bool {
+        let here = self.in_slides_list();
+        self.slides_focused &= here && self.ui.view == ViewMode::Normal;
+        here
+    }
+
+    /// The same, only looked up: for a menu that shows what it can do.
+    pub(crate) fn in_slides_list(&self) -> bool {
         let Some(st) = self.session.active() else { return false };
-        let on_slides = st.selection.target == deckcraft_engine::Target::Slides;
         let picked = !st.selection.shapes.is_empty() || st.selection.text.is_some();
-        self.slides_focused &= on_slides && !picked && self.ui.view == ViewMode::Normal;
-        on_slides && self.slides_list_focused()
+        st.selection.target == deckcraft_engine::Target::Slides && self.slides_list_focused() && (self.ui.view == ViewMode::Sorter || !picked)
     }
 
     /// The same for a key: typing in a field leaves the list too.
@@ -23,8 +30,36 @@ impl SlideApp {
         self.slides_worked_in()
     }
 
-    /// The keys of the list of slides. True when the key was one.
-    pub(super) fn list_key(&mut self, key: egui::Key, m: egui::Modifiers, repeat: bool) -> bool {
+    /// Before the slides picked are taken away: opens the folded sections of the grid that hide some of them.
+    /// True when there were any; nothing is taken then, and the next time the person sees what goes.
+    pub(crate) fn open_folded_picks(&mut self) -> bool {
+        if self.ui.view != ViewMode::Sorter {
+            return false;
+        }
+        let Some(d) = self.session.active() else { return false };
+        let mut picked = d.selection.slides.clone();
+        if picked.is_empty() {
+            picked.extend(d.current_slide().map(|s| s.id));
+        }
+        let hiding = d.doc.sections.iter().filter(|s| s.slides.iter().any(|id| picked.contains(id)));
+        let keys: Vec<_> = hiding.filter_map(|s| s.slides.first()).map(|first| (d.uid, first.0)).collect();
+        let mut opened = false;
+        for key in keys {
+            opened |= self.sorter.collapsed.remove(&key);
+        }
+        if opened {
+            self.set_status(FOLDED);
+        }
+        opened
+    }
+
+    /// Under an open menu or a show that has just started the slides stay as they are.
+    pub(super) fn slides_covered(&self, ctx: &egui::Context) -> bool {
+        self.show.is_some() || ctx.any_popup_open()
+    }
+
+    /// The keys of the list of slides. True when the key was one; `covered`, it does nothing.
+    pub(super) fn list_key(&mut self, key: egui::Key, m: egui::Modifiers, repeat: bool, covered: bool) -> bool {
         use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Backspace, D, Delete};
         let only_shift = m.shift && !m.command && !m.ctrl && !m.alt;
         let only_command = (m.command || m.ctrl) && !m.shift && !m.alt;
@@ -36,14 +71,14 @@ impl SlideApp {
                 let Some(d) = self.session.active() else { return false };
                 let (at, last) = (d.selection.slide, d.doc.slides.len().saturating_sub(1));
                 let to = if matches!(key, ArrowUp | ArrowLeft) { at.saturating_sub(1) } else { (at + 1).min(last) };
-                if to != at {
+                if to != at && !covered {
                     let _ = self.run("slide.selectRange", json!({"to": to}));
                 }
                 return true;
             }
             _ => return false,
         };
-        if !repeat {
+        if !repeat && !covered {
             let _ = self.run(id, params);
         }
         true

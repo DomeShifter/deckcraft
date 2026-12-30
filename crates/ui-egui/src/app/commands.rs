@@ -15,6 +15,15 @@ fn grid_flag(p: &Value, key: &str) -> Result<Option<bool>, String> {
 }
 
 impl SlideApp {
+    /// Edit > Delete, Cut and Duplicate do not say what they are for: slides only while the person works in their list.
+    fn meant_for_slides<'a>(&mut self, id: &'a str, params: Value) -> (&'a str, Value) {
+        let open = ["id", "ids", "scope"].iter().all(|k| params.get(k).is_none());
+        if !open || !matches!(id, "edit.delete" | "edit.cut" | "edit.duplicate") || !self.slides_worked_in() {
+            return (id, params);
+        }
+        if id == "edit.duplicate" { ("slide.duplicate", json!({})) } else { (id, json!({"scope": "slides"})) }
+    }
+
     /// Run a command by id (UI commands here, everything else in the engine). Errors show in the
     /// status bar and are returned.
     pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
@@ -22,10 +31,15 @@ impl SlideApp {
         if id == "edit.paste" && params.get("text").is_none() && self.services.menu_paste.as_mut().is_some_and(|f| f()) {
             return Ok(json!({}));
         }
-        // Edit > Delete and Cut do not say what they take: slides only while the person works in their list.
-        let mut params = params;
-        if matches!(id, "edit.delete" | "edit.cut") && ["id", "ids", "scope"].iter().all(|k| params.get(k).is_none()) && self.slides_worked_in() {
-            params = json!({"scope": "slides"});
+        let (id, params) = self.meant_for_slides(id, params);
+        let whole = params.get("scope").and_then(Value::as_str) == Some("slides") && params.get("ids").is_none();
+        let takes = match id {
+            "edit.delete" | "edit.cut" => whole,
+            "slide.delete" => ["ids", "index"].iter().all(|k| params.get(k).is_none()),
+            _ => false,
+        };
+        if takes && self.open_folded_picks() {
+            return Err(super::playback::FOLDED.into());
         }
         let r = if UI_COMMANDS.iter().any(|c| c.0 == id) {
             self.run_ui(id, &params)
