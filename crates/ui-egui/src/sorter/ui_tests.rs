@@ -280,3 +280,55 @@ fn the_outline_view_leaves_footer_date_and_slide_number_out() {
     assert!(with_footer.shapes.iter().any(|x| x.ph_type().is_some_and(|k| k.is_footer_kind())), "the footers are on the slide");
     assert_eq!(super::outline_estimate(&with_footer), plain);
 }
+
+/// Slides chosen in a section that is folded shut are out of sight: the first press only opens the section.
+#[test]
+fn slides_in_a_folded_section_are_shown_before_they_go() {
+    type Take = fn(&mut Harness<'static, SlideApp>);
+    fn press(h: &mut Harness<'static, SlideApp>, key: egui::Key) {
+        for pressed in [true, false] {
+            h.event(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE });
+            h.run_steps(1);
+        }
+    }
+    fn fold_beta(h: &mut Harness<'static, SlideApp>) {
+        let d = h.state().session.active().unwrap();
+        let key = (d.uid, d.doc.sections[1].slides[0].0);
+        h.state_mut().sorter.collapsed.insert(key);
+    }
+    let ways: [(&str, Take); 6] = [
+        ("Delete", |h| press(h, egui::Key::Delete)),
+        ("Backspace", |h| press(h, egui::Key::Backspace)),
+        ("Ctrl+X", |h| h.event(egui::Event::Cut)),
+        ("Edit > Delete", |h| drop(h.state_mut().run("edit.delete", json!({})))),
+        ("Cut in the slide's menu", |h| drop(h.state_mut().run("edit.cut", json!({"scope": "slides"})))),
+        ("Slide > Delete slide", |h| drop(h.state_mut().run("slide.delete", json!({})))),
+    ];
+    for (what, take) in ways {
+        let mut h = harness(true);
+        fold_beta(&mut h);
+        h.state_mut().run("slide.go", json!({"index": 1})).unwrap();
+        h.run_steps(2);
+        h.event(egui::Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::SHIFT });
+        h.run_steps(2);
+        assert_eq!(selected_slides(&h), slide_order(&h)[1..3], "{what}: one of them in Beta");
+        assert!(h.query_by_label("Slide 3").is_none(), "{what}: out of sight");
+        take(&mut h);
+        h.run_steps(2);
+        assert_eq!(slide_order(&h).len(), 4, "{what}: none has gone");
+        assert!(h.query_by_label("Slide 3").is_some(), "{what}: now it is on screen");
+        take(&mut h);
+        h.run_steps(2);
+        assert_eq!(slide_order(&h).len(), 2, "{what}: again");
+
+        // Nothing out of sight is chosen: it goes at once and Beta stays shut.
+        let mut h = harness(true);
+        fold_beta(&mut h);
+        h.state_mut().run("slide.go", json!({"index": 1})).unwrap();
+        h.run_steps(2);
+        take(&mut h);
+        h.run_steps(2);
+        assert_eq!(slide_order(&h).len(), 3, "{what}");
+        assert!(h.query_by_label("Expand Beta").is_some(), "{what}");
+    }
+}

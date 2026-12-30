@@ -890,6 +890,45 @@ mod tests {
     }
 
     #[test]
+    fn copies_stand_in_the_section_of_their_slide() {
+        let (mut s, ids) = deck(5);
+        s.execute("section.add", &json!({"name": "A", "at": 0})).expect("A");
+        s.execute("section.add", &json!({"name": "B", "at": 3})).expect("B");
+        // A = 0,1,2; B = 3,4. One slide of each.
+        s.execute("slide.selectSlides", &json!({"ids": [ids[0], ids[3]]})).expect("select");
+        s.execute("slide.duplicate", &json!({})).expect("duplicate");
+        let now = order(&s);
+        assert_eq!(now.len(), 7);
+        assert_eq!([now[0], now[2], now[3], now[4], now[6]], ids[..], "each copy comes after its own slide");
+        let sections: Vec<Vec<u32>> = s.doc().expect("doc").doc.sections.iter().map(|x| x.slides.iter().map(|id| id.0).collect()).collect();
+        assert_eq!(sections, [now[..4].to_vec(), now[4..].to_vec()], "sections follow slide order");
+        assert_eq!(selected(&s), (5, vec![now[1], now[5]]), "the copies are selected");
+        s.execute("edit.undo", &json!({})).expect("undo");
+        assert_eq!(order(&s), ids, "one step");
+    }
+
+    #[test]
+    fn slides_that_are_not_neighbours_are_copied_and_deleted_together() {
+        let (mut s, ids) = deck(4);
+        s.execute("slide.hide", &json!({"index": 2, "hidden": true})).expect("hide");
+        s.execute("slide.selectSlides", &json!({"ids": [ids[2], ids[0]]})).expect("select");
+        s.execute("slide.duplicate", &json!({})).expect("duplicate");
+        let now = order(&s);
+        assert_eq!([now[0], now[1], now[2], now[5]], ids[..], "the copies come after the last one");
+        let hidden: Vec<bool> = s.doc().expect("doc").doc.slides.iter().map(|x| x.hidden).collect();
+        assert_eq!(hidden, [false, false, true, false, true, false], "in the order of the deck");
+        assert_eq!(selected(&s), (4, vec![now[3], now[4]]));
+
+        let (mut s, ids) = deck(4);
+        s.execute("slide.selectSlides", &json!({"ids": [ids[2], ids[0]]})).expect("select");
+        s.execute("slide.delete", &json!({})).expect("delete");
+        assert_eq!(order(&s), [ids[1], ids[3]]);
+        assert_eq!(selected(&s), (0, vec![ids[1]]));
+        s.execute("edit.undo", &json!({})).expect("undo");
+        assert_eq!(order(&s), ids);
+    }
+
+    #[test]
     fn bad_ids_are_rejected_and_change_nothing() {
         let (mut s, ids) = deck(3);
         let lots_of_unknown: Vec<u64> = (1_000_000..1_100_000).collect();
@@ -1018,6 +1057,17 @@ mod tests {
         s.execute("slide.go", &json!({"index": 4})).expect("go");
         s.execute("slide.selectRange", &json!({"to": 6})).expect("range");
         assert_eq!(selected_indices(&s), vec![4, 5, 6]);
+    }
+
+    /// Slides 1 and 5 picked with Ctrl: the range that follows starts at the one clicked last.
+    #[test]
+    fn a_range_after_slides_picked_apart_starts_at_the_last_one() {
+        let mut s = deck_of(6);
+        s.execute("slide.go", &json!({"index": 0})).expect("go");
+        s.execute("slide.selectSlides", &json!({"indices": [4], "add": true})).expect("select");
+        assert_eq!(selected_indices(&s), vec![0, 4]);
+        s.execute("slide.selectRange", &json!({"to": 3})).expect("range");
+        assert_eq!(selected_indices(&s), vec![3, 4]);
     }
 
     #[test]

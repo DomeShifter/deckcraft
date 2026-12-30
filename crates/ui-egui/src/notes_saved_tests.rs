@@ -973,6 +973,12 @@ fn picked(h: &Harness) -> Vec<usize> {
     at
 }
 
+/// egui takes a key for held down until it sees the release.
+fn let_go(h: &mut Harness, key: Key) {
+    h.event(Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+    h.run_steps(1);
+}
+
 /// Backspace is Delete there too: every slide picked goes, and held down it takes no more.
 #[test]
 fn backspace_in_the_list_takes_the_slides_picked() {
@@ -993,12 +999,14 @@ fn ctrl_d_in_the_list_copies_the_slides_picked() {
     let p = in_list(&h);
     click(&mut h, p);
     key(&mut h, Key::D, Modifiers::COMMAND, false);
+    let_go(&mut h, Key::D);
     assert_eq!(count(&h), 5);
     h.state_mut().run("slide.selectSlides", json!({"indices": [0, 1]})).unwrap();
     key(&mut h, Key::D, Modifiers::COMMAND, false);
     assert_eq!(count(&h), 7);
     key(&mut h, Key::D, Modifiers::COMMAND, true);
     assert_eq!(count(&h), 7, "held down");
+    let_go(&mut h, Key::D);
     rect(&mut h);
     let had = shapes(&h);
     key(&mut h, Key::D, Modifiers::COMMAND, false);
@@ -1112,4 +1120,101 @@ fn no_slide_goes_during_a_show() {
     h.event(Event::Cut);
     h.run_steps(2);
     assert_eq!(count(&h), 3);
+}
+
+/// A tap can press and let go within one frame: the double click that starts a show still leaves the list.
+#[test]
+fn a_double_click_within_one_frame_leaves_the_list_too() {
+    let (mut h, _) = deck(4);
+    let p = in_list(&h);
+    click(&mut h, p);
+    let button = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    h.input_mut().events.extend([button(true), button(false)]);
+    h.run_steps(2);
+    assert!(h.state().show.is_some(), "it started the show");
+    h.state_mut().run("show.end", json!({})).unwrap();
+    h.run_steps(2);
+    delete(&mut h);
+    assert_eq!(count(&h), 4);
+}
+
+/// Under an open menu the slides stay as they are.
+#[test]
+fn no_key_changes_the_slides_under_an_open_menu() {
+    let (mut h, _) = deck(4);
+    let p = in_list(&h);
+    click(&mut h, p);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE });
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+    let keys = [(Key::Delete, Modifiers::NONE), (Key::Backspace, Modifiers::NONE), (Key::D, Modifiers::COMMAND), (Key::ArrowDown, Modifiers::SHIFT)];
+    for (k, modifiers) in keys {
+        assert!(h.ctx.any_popup_open(), "the menu is open, before {k:?}");
+        key(&mut h, k, modifiers, false);
+        let_go(&mut h, k);
+        assert_eq!((count(&h), picked(&h)), (4, vec![0]), "{k:?}");
+    }
+    assert!(h.ctx.any_popup_open(), "the menu is open, before Ctrl+X");
+    h.event(Event::Cut);
+    h.run_steps(2);
+    assert_eq!(count(&h), 4, "Ctrl+X");
+    key(&mut h, Key::Escape, Modifiers::NONE, false);
+    h.run_steps(2);
+    assert!(!h.ctx.any_popup_open());
+    click(&mut h, p);
+    delete(&mut h);
+    assert_eq!(count(&h), 3, "the menu is gone");
+}
+
+/// A key that arrives together with the one that starts the show takes no slide from under it.
+#[test]
+fn a_key_together_with_the_start_of_a_show_takes_no_slide() {
+    let press = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    for view in [ViewMode::Normal, ViewMode::Sorter] {
+        for next in [press(Key::Delete), press(Key::Backspace), Event::Cut] {
+            let (mut h, _) = deck(3);
+            let p = in_list(&h);
+            click(&mut h, p);
+            h.state_mut().ui.view = view;
+            h.run_steps(2);
+            h.input_mut().events.extend([press(Key::F5), next.clone()]);
+            h.run_steps(2);
+            assert!(h.state().show.is_some());
+            assert_eq!(count(&h), 3, "{view:?}, {next:?}");
+        }
+    }
+}
+
+/// Edit > Duplicate says Ctrl+D and does what Ctrl+D does: slides in the list, the object on the slide.
+#[test]
+fn duplicate_from_the_menu_copies_what_ctrl_d_copies() {
+    let (mut h, _) = deck(3);
+    let p = beside_slide(&h);
+    click(&mut h, p);
+    assert!(!crate::ribbon::enabled(h.state(), "edit.duplicate"), "nothing to copy");
+    let p = in_list(&h);
+    click(&mut h, p);
+    assert!(crate::ribbon::enabled(h.state(), "edit.duplicate"), "a slide to copy");
+    h.state_mut().run("edit.duplicate", json!({})).unwrap();
+    h.run_steps(2);
+    assert_eq!((count(&h), picked(&h)), (4, vec![1]));
+    rect(&mut h);
+    let had = shapes(&h);
+    h.state_mut().run("edit.duplicate", json!({})).unwrap();
+    assert_eq!((count(&h), shapes(&h)), (4, had + 1));
+}
+
+/// Shift with an arrow that points out of the deck leaves the slides picked as they are.
+#[test]
+fn shift_and_an_arrow_at_the_end_keep_what_is_picked() {
+    let (mut h, _) = deck(4);
+    let p = in_list(&h);
+    click(&mut h, p);
+    for (indices, arrow) in [([3, 0], Key::ArrowUp), ([0, 3], Key::ArrowDown)] {
+        h.state_mut().run("slide.selectSlides", json!({"indices": indices})).unwrap();
+        key(&mut h, arrow, Modifiers::SHIFT, false);
+        assert_eq!(picked(&h), [0, 3], "{arrow:?}");
+    }
 }
