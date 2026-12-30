@@ -107,6 +107,7 @@ impl SlideApp {
             slides_focused: false,
             slides_pressed: false,
             v_seen: false,
+            cut_seen: false,
             recent_checked: HashMap::new(),
             twisting: false,
             next_file_id: 1,

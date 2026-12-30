@@ -23,6 +23,32 @@ impl SlideApp {
         self.slides_worked_in()
     }
 
+    /// The keys of the list of slides. True when the key was one.
+    pub(super) fn list_key(&mut self, key: egui::Key, m: egui::Modifiers, repeat: bool) -> bool {
+        use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Backspace, D, Delete};
+        let only_shift = m.shift && !m.command && !m.ctrl && !m.alt;
+        let only_command = (m.command || m.ctrl) && !m.shift && !m.alt;
+        // Held down, Delete and Ctrl+D do it once, not to one slide after the other.
+        let (id, params) = match key {
+            Delete | Backspace if m.is_none() => ("edit.delete", json!({"scope": "slides"})),
+            D if only_command => ("slide.duplicate", json!({})),
+            ArrowUp | ArrowLeft | ArrowDown | ArrowRight if only_shift => {
+                let Some(d) = self.session.active() else { return false };
+                let (at, last) = (d.selection.slide, d.doc.slides.len().saturating_sub(1));
+                let to = if matches!(key, ArrowUp | ArrowLeft) { at.saturating_sub(1) } else { (at + 1).min(last) };
+                if to != at {
+                    let _ = self.run("slide.selectRange", json!({"to": to}));
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        if !repeat {
+            let _ = self.run(id, params);
+        }
+        true
+    }
+
     /// First slide Play from Start should open: the custom show or range, skipping hidden slides.
     pub fn show_start_index(&self) -> usize {
         self.session.active().and_then(|d| deckcraft_anim::show_order(&d.doc).first().copied()).unwrap_or(0)
@@ -47,6 +73,9 @@ impl SlideApp {
     /// with the current reading/presenter configuration; an out-of-range slide starts an ended show.
     pub fn start_show(&mut self, from: usize, reading: bool) {
         self.anim_preview = None;
+        // One comes back to the slide, not to the list the show was started from.
+        self.slides_focused = false;
+        self.slides_pressed = false;
         self.media.stop_owned(media::Owner::Editor);
         let presenter = self.ui.presenter_view && !reading && self.second_display();
         if let Some(d) = self.session.active() {

@@ -55,6 +55,10 @@ impl SlideApp {
         // field has focus, so that a V typed there is not taken for one.
         let mut image_paste = false;
         let mut pasted_image_event = false;
+        // Ctrl+X held down sends one Cut after the other, each without saying so. A Cut is a new press
+        // once X (or the Delete of Shift+Delete) went up, or Ctrl or Shift did: a Mac browser keeps the
+        // release of X to itself while Command is down.
+        self.cut_seen &= ctx.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift);
         for e in &events {
             match e {
                 egui::Event::PasteImage(_) => {
@@ -123,6 +127,8 @@ impl SlideApp {
             }
         }
         for e in events {
+            // Asked for every event: what the key before this one picked on the slide leaves the list.
+            let in_list = self.slides_in_hand(ctx);
             // An earlier command in this raw batch may have settled the composition. Request the
             // replacement at this ordered boundary, before the current event is considered.
             self.note_settled_composition(ctx);
@@ -150,7 +156,14 @@ impl SlideApp {
                 }
                 egui::Event::Ime(ime) => self.ime_event(ctx, &ime),
                 egui::Event::Copy => self.publish_clipboard(ctx, false),
-                egui::Event::Cut => self.publish_clipboard(ctx, true),
+                egui::Event::Cut => {
+                    // Held down it takes one slide, not one after the other.
+                    let repeat = std::mem::replace(&mut self.cut_seen, true);
+                    if !(repeat && in_list) {
+                        self.publish_clipboard(ctx, true);
+                    }
+                }
+                egui::Event::Key { key: egui::Key::X | egui::Key::Delete, pressed: false, .. } => self.cut_seen = false,
                 egui::Event::Paste(text) => {
                     // Our own marker for objects without text: paste what the session copied.
                     let text = if text == OBJECTS_MARKER { String::new() } else { text };
@@ -197,11 +210,7 @@ impl SlideApp {
                     if !self.session.tool.drawing_freeform() && menus::ui_shortcut(self, key, mods) {
                         continue;
                     }
-                    if key == egui::Key::Delete && modifiers.is_none() && self.slides_in_hand(ctx) {
-                        // Held down it takes one slide, not one after the other.
-                        if !repeat {
-                            let _ = self.run("edit.delete", json!({"scope": "slides"}));
-                        }
+                    if in_list && self.list_key(key, modifiers, repeat) {
                         continue;
                     }
                     let name = key_name(key);

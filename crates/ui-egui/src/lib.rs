@@ -337,6 +337,8 @@ pub struct SlideApp {
     pub(crate) slides_pressed: bool,
     /// A V key press or a Paste event arrived since the last V release (see `keyboard`).
     v_seen: bool,
+    /// A Cut arrived and its keys are still down (see `keyboard`).
+    cut_seen: bool,
     /// Which recent paths exist on disk, probed once per path per session (a dead network share
     /// must not stall every frame). Not persisted.
     recent_checked: HashMap<String, bool>,
